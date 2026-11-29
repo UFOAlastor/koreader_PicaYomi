@@ -581,7 +581,7 @@ end
 -- **纯家务**: 任何失败都只记日志, 绝不抛出去 —— 它跑在下载完成回调里, 抛出去会
 -- 连带把"把这一页显示出来"也一起干掉 (见 Scheduler:_complete 的 pcall 注释)。
 -- @return true 表示这次真的做了清理
-function DownloadManager:maybeCleanCache()
+function DownloadManager:maybeCleanCache(options)
     local pending = self.pending_bytes
     if pending <= 0 then return false end
     self.pending_bytes = 0
@@ -599,21 +599,18 @@ function DownloadManager:maybeCleanCache()
     -- 首次调用才量一次基线 (一次遍历); 之后靠增量维护
     local known = self.known_cache_bytes
     if known == nil then
-        local ok, size = pcall(Cache.getCacheSize, Cache)
-        -- downloads 不是可淘汰的缓存 (见 cleanCache 的说明): 从基线里扣掉,
-        -- 否则用户下载了几百 MB 漫画后, 每次记账都会"超限", 把封面/阅读页
-        -- 反复清空, 而下载内容一个字节都动不了。
-        local ok_dl, dl_size = pcall(Cache.getDirSize, Cache, Cache.DOWNLOAD_CACHE_DIR)
-        local ok_novel,novel_size=pcall(Cache.getDirSize,Cache,Cache.BASE_DIR.."/novels/reading")
-        if ok and size and ok_dl and dl_size and ok_novel and novel_size then size = size - dl_size + novel_size end
-        if not ok or not size or not ok_dl or not dl_size or not ok_novel or not novel_size then
+        -- Skip offline downloads at the directory boundary. Their contents are
+        -- user-owned and never contribute to the evictable cache budget.
+        local ok, size = pcall(Cache.getCacheSize, Cache, options, Cache.DOWNLOAD_CACHE_DIR)
+        local ok_novel, novel_size = pcall(Cache.getDirSize, Cache, Cache.BASE_DIR.."/novels/reading", options)
+        if not ok or not size or not ok_novel or not novel_size then
             logger.warn("Picayomi DownloadManager: 量不出缓存总量, 本次跳过: "
                 .. tostring(size))
             self.cache_scan_retry_at = os.time() + 60
             return false
         end
         self.cache_scan_retry_at = nil
-        known = math.max(0, size) -- The scan already includes the completed write.
+        known = math.max(0, size + novel_size) -- The scan already includes the completed write.
     else
         known = known + pending
     end
@@ -625,7 +622,7 @@ function DownloadManager:maybeCleanCache()
 
     -- Failures must receive the same growth backoff as a protected full cache.
     self.clean_recheck_at = known + math.max(max_bytes * 0.1, self.CACHE_RECHECK_BYTES)
-    local ok, removed = pcall(self.cleanCache, self, max_mb, self.CLEAN_PROTECT_SECONDS)
+    local ok, removed = pcall(self.cleanCache, self, max_mb, self.CLEAN_PROTECT_SECONDS, options)
     if not ok then
         logger.warn("Picayomi DownloadManager: 缓存清理失败: " .. tostring(removed))
         return false
@@ -638,6 +635,17 @@ function DownloadManager:maybeCleanCache()
         "Picayomi DownloadManager: 会话中缓存超限, 已清理 %.1fMB (估计剩余 %.1fMB)",
         (removed or 0) / 1024 / 1024, after / 1024 / 1024)) end
     return true
+end
+
+-- The first size baseline and an over-limit eviction both walk directories.
+-- Keep that work outside page delivery and share one job across completions.
+function DownloadManager:scheduleCacheCheck()
+    if self.pending_bytes <= 0 then return end
+    return schedule_maintenance(self, "_cache_check", function(options)
+        repeat
+            self:maybeCleanCache(options)
+        until self.pending_bytes <= 0
+    end)
 end
 
 return DownloadManager

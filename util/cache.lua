@@ -109,32 +109,29 @@ function Cache:getFileSize(path)
 end
 
 -- 获取目录大小
-function Cache:getDirSize(path)
+function Cache:getDirSize(path, options, excluded)
+    if path == excluded or lfs.symlinkattributes(path, "mode") ~= "directory" then return 0 end
     local total_size = 0
-
-    if lfs.attributes(path, "mode") ~= "directory" then
-        return 0
-    end
-
-    for file in lfs.dir(path) do
-        if file ~= "." and file ~= ".." then
-            local file_path = path .. "/" .. file
-            local mode = lfs.attributes(file_path, "mode")
-
-            if mode == "file" then
-                total_size = total_size + self:getFileSize(file_path)
-            elseif mode == "directory" then
-                total_size = total_size + self:getDirSize(file_path)
+    local iter, handle = lfs.dir(path)
+    if options then options.dirs[handle] = true end
+    for name in iter, handle do
+        if options then options.step() end
+        if name ~= "." and name ~= ".." then
+            local child = path .. "/" .. name
+            local attr = lfs.symlinkattributes(child)
+            if attr and attr.mode == "file" then
+                total_size = total_size + attr.size
+            elseif attr and attr.mode == "directory" then
+                total_size = total_size + self:getDirSize(child, options, excluded)
             end
         end
     end
-
+    if options then options.dirs[handle] = nil end
     return total_size
 end
 
--- 获取缓存大小
-function Cache:getCacheSize()
-    return self:getDirSize(self.CACHE_DIR)
+function Cache:getCacheSize(options, excluded)
+    return self:getDirSize(self.CACHE_DIR, options, excluded)
 end
 
 -- 获取图片缓存大小 (封面 + 图片, 不含阅读按需缓存)

@@ -37,6 +37,10 @@ function Login:show()
         return
     end
 
+    if self.auth_api.canRecoverSession and self.auth_api:canRecoverSession() then
+        return self:fetchUserProfile(true)
+    end
+
     -- 显示登录表单
     self:showLoginForm()
 end
@@ -252,27 +256,10 @@ function Login:login(email, password)
     end
 end
 
-function Login:showUserInfo()
-    -- 获取用户信息
-    local profile = self.user_model:getUserProfile()
-
+function Login:showUserInfo(profile)
     if not profile then
-        -- 尝试重新获取用户信息
-        local success, profile_data = self.auth_api:getProfile()
-        if success then
-            profile = profile_data
-        else
-            -- 无法获取用户信息，回到登录界面
-            if self.user_dialog then
-                UIManager:close(self.user_dialog, "ui")
-                self.user_dialog = nil
-            end
-            self:showLoginForm()
-            UIManager:show(InfoMessage:new{
-                text = _("无法获取用户信息，请重新登录"),
-            }, "ui")
-            return
-        end
+        profile = self.user_model:getUserProfile(true)
+        if not profile then return self:fetchUserProfile(true) end
     end
 
     -- 构建用户信息按钮
@@ -340,37 +327,40 @@ function Login:showUserInfo()
     WidgetSweep.replace_page(old_dialog, self.user_dialog)
 end
 
-function Login:fetchUserProfile()
+function Login:fetchUserProfile(opening)
     -- 显示加载消息
     local loading = require("ui/widget/infomessage"):new{
         text = _("获取用户信息..."),
-        timeout = 30,
     }
     UIManager:show(loading, "ui")
-    -- 同步刷一次: show 只是把刷新入队, 而这里马上要阻塞做网络请求,
-    -- 不等这一下的话事件循环没机会重绘, 提示等于没显示
     UIManager:forceRePaint()
 
-    -- 获取用户个人资料
-    -- 抛异常时也关掉提示 (这条有 30s timeout, 但 30 秒的遮挡同样不能接受)
-    local success, profile, error_msg = LoadingTask.call(loading, function()
-        return self.auth_api:getProfile()
-    end)
+    local source = require("source.registry"):getCurrent()
+    return LoadingTask.background(loading, function()
+        local success, profile, error_msg = LoadingTask.call(loading, function()
+            return self.auth_api:getProfile()
+        end)
 
-    if success and profile then
-        -- 显示成功消息
-        UIManager:show(InfoMessage:new{
-            text = _("用户信息获取成功"),
-            timeout = 1,
-        }, "ui")
-        -- 重新显示用户信息
-        self:showUserInfo()
-    else
-        -- 显示错误消息
-        UIManager:show(InfoMessage:new{
-            text = T(_("获取用户信息失败: %1"), require("ui.common.error_message").describe(error_msg)),
-        }, "ui")
-    end
+        if require("source.registry"):getCurrent() ~= source then return end
+        if success and profile then
+            -- 显示成功消息
+            if not opening then
+                UIManager:show(InfoMessage:new{
+                    text = _("用户信息获取成功"),
+                    timeout = 1,
+                }, "ui")
+            end
+            self:showUserInfo(profile)
+        else
+            if not self.user_model:isLoggedIn() and not (self.auth_api.canRecoverSession and self.auth_api:canRecoverSession()) then
+                if self.user_dialog then UIManager:close(self.user_dialog, "ui"); self.user_dialog = nil end
+                self:showLoginForm()
+            end
+            UIManager:show(InfoMessage:new{
+                text = T(_("获取用户信息失败: %1"), require("ui.common.error_message").describe(error_msg)),
+            }, "ui")
+        end
+    end, {timeout=35, is_cancelled=function() return require("source.registry"):getCurrent() ~= source end})
 end
 
 function Login:confirmLogout()

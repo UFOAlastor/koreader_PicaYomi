@@ -31,7 +31,7 @@ end
 -- 为什么不再看源站分类/标签: 有些作品分类写着韓漫、画法却是仿日漫的整页分镜
 -- (实测源 B 339033 的切片 800x1129, 与日漫比例完全一样), 按分类判会把整页翻
 -- 错判成滚动。判据只看画面本身, 见 ui/common/view_mode.lua 的说明。
-local function resolve_view_mode(source, comic_id, session, context)
+local function resolve_view_mode(source, comic_id, session, context, first)
     local saved
     pcall(function()
         saved = require("model.comic"):getViewMode(comic_id,
@@ -58,7 +58,7 @@ local function resolve_view_mode(source, comic_id, session, context)
 
     local size
     pcall(function()
-        local path = session:fetch_page(sample)
+        local path = session:fetch_page(sample, first)
         if path then size = session:ensure_size(sample) end
     end)
     local mode=ViewMode.resolve(nil,size)
@@ -215,6 +215,8 @@ end
 --                 view_mode_hint = { comic_id, source_id, mode } (同本换章时提供) }
 -- @return ok, path, doc_class, session, err
 function ComicAPI:prepareComic(comicId, order, context)
+    local now = require("socket").gettime
+    local started = now()
     local sid = context and context.source_id
     local source = sid and SourceRegistry:get(sid) or (not sid and getSource())
     if not source and sid and context.offline then source = require("source.offline").new(sid) end
@@ -274,6 +276,7 @@ function ComicAPI:prepareComic(comicId, order, context)
     -- 流式: 立即进入阅读器, 当前页按需下载, 后续页面后台预取。
     -- (旧实现要求整章下载完再打包 CBZ, 用户必须一直等, 且无法取消;
     --  CBZ 那条链已整体删除 —— 见 network/download_manager.lua 的说明。)
+    local listed = now()
     local StreamReader = require("ui.stream_reader")
     local cache_dir = local_dir or DownloadManager.getChapterDir(comicId, order, source.identifier)
 
@@ -299,34 +302,34 @@ function ComicAPI:prepareComic(comicId, order, context)
 
     -- 版式必须在 registerSession **之前**定下来: 那一刻写文档设置, 打开文档时
     -- ReaderView:onReadSettings 只读一次 page_scroll / zoom / rotation。
-    session.view_mode = resolve_view_mode(source, comicId, session, context)
+    local ReadingPosition = require("util.reading_position")
+    local first = context and context.from_beginning and 1
+        or ReadingPosition.page(stream_path, session.total, comicId, order, source.identifier)
+    local sampling = now()
+    session.view_mode = resolve_view_mode(source, comicId, session, context, first)
     if Diag.enabled then open_mark(comicId, order, "版式=" .. tostring(session.view_mode)) end
 
+    local classified = now()
     StreamReader.registerSession(session)
     if not (context and context.from_beginning) then
-        require("util.reading_position").restore(stream_path,comicId,order,source.identifier,#images_result.images)
+        ReadingPosition.restore(stream_path,comicId,order,source.identifier,#images_result.images)
     end
 
     if logger.enabled then logger.info(string.format("Picayomi: 流式打开 %s 章节 %s (共 %d 页)",
         tostring(comicId), tostring(order), #images_result.images)) end
 
-    -- 预热实际续读页 + 近邻；「开始」仍从第 1 页。只入队，不等待下载。
-    --
-    -- 关键在**时机**: 这两句在"打开阅读器"之前, 而紧接着的 ReaderUI:showReader 要在
-    -- 主线程上做整页排版 (真机实测这一段 ~2s)。下载跑在 fork 出来的子进程里, 两者
-    -- 天然重叠 —— 等阅读器真去画第 1 页时, 图片往往已经落盘, 首屏不再先闪"加载中"。
-    --
-    -- 与"被删掉的旧实现"的区别: 旧实现是**同步** fetch_page, 要等下载完才返回,
-    -- 于是"点开始"白等一个网络 RTT 且期间界面冻死 (慢网下点不了也退不出);
-    -- 这里 request_page / prefetch 都只入队 + 踢一脚驱动 (见 ui/stream_reader.lua 的注释),
-    -- 打开路径上仍然只有"一次图片列表请求"。
-    local first=context and context.from_beginning and 1
-        or require("util.reading_position").page(stream_path,#images_result.images)
+    -- 缓存命中、手动版式和同步传输也走同一个预热入口。调度器会去重。
     session:request_page(first)
     session:prefetch(first+1)
 
     if Diag.enabled then open_mark(comicId, order, "会话就绪, 已预热第"..first.."页") end
 
+    local ready = now()
+    if ready - started >= 2 then
+        logger.notice("Picayomi: slow comic prepare", "list_ms", math.floor((listed-started)*1000),
+            "session_ms", math.floor((sampling-listed)*1000), "layout_ms", math.floor((classified-sampling)*1000),
+            "register_warm_ms", math.floor((ready-classified)*1000))
+    end
     return true, stream_path, StreamReader, session
 end
 

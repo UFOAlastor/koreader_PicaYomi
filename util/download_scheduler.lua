@@ -509,10 +509,11 @@ end
 -- 否则它只能非阻塞地问一句"好了吗", 这个循环就会空转到上限。
 --
 -- @param max_steps 安全上限, 防 transport 永远不返回完成导致死循环
-function Scheduler:run_until_idle(max_steps)
+function Scheduler:run_until_idle(max_steps, until_page)
     max_steps = max_steps or 64
     local steps = 0
     while not self.cancelled and self:pending_count() > 0 and steps < max_steps do
+        if until_page and not self.store.loading[until_page] then break end
         steps = steps + 1
         local _did_work, pending = self:step(0, true)
         if not pending then break end

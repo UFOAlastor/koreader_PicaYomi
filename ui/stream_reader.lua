@@ -36,7 +36,7 @@ local _ = require("gettext")
 local Document = require("document/document")
 local DrawContext = require("ffi/drawcontext")
 local CanvasContext = require("document/canvascontext")
-local DownloadManager = require("network/download_manager")
+local DownloadManager = require("network.download_manager")
 local Config = require("util.config")
 local Diag = require("util.diag")
 local Geom = require("ui/geometry")
@@ -489,7 +489,7 @@ function StreamSession.new(opts)
             -- 没有它的话, 总量上限只在**启动时**检查一次 —— 一直读、从不重启的会话里
             -- 缓存可以无限涨, 而 Kindle 的存储本来就紧张。
             DownloadManager:noteCacheBytes(size)
-            DownloadManager:maybeCleanCache()
+            DownloadManager:scheduleCacheCheck()
             -- 内存压力响应: 可用内存真的低时砍掉一半渲染缓存。
             --
             -- 为什么挂在这里: "一页刚落盘"是唯一既高频又**真的发生了内存变化**的时刻
@@ -917,7 +917,7 @@ end
 -- (实测以 "./luajit: stack overflow" 打崩程序)。失败由占位页文案表达。
 --
 -- @return: 本地文件路径 或 nil, err
-function StreamSession:fetch_page(n)
+function StreamSession:fetch_page(n, visible_page)
     if self.cancelled then return nil, "已取消" end
     n = tonumber(n)
     if not n or n < 1 or n > self.total then
@@ -934,9 +934,18 @@ function StreamSession:fetch_page(n)
         return nil, self.store.failed_reason[n] or "刚刚失败过"
     end
 
-    -- 同步跑完这一页: 入队 -> 一直 step 到没有活。绝不在绘制链里走到这里。
+    -- 冷开时中段样本决定版式。先交付样本任务，再让同一个下载进程
+    -- 利用第二个槽预热实际要看的页。同步回退仍先完成样本。
+    local overlap = visible_page and visible_page ~= n and self.transport.async
+        and self.source and (self.source._source_runtime or self.source.imageHeaders)
+    if overlap then self.scheduler:set_current_page(visible_page) end
     self.scheduler:request(n, Scheduler.P_CURRENT)
-    self.scheduler:run_until_idle(8)
+    if overlap then
+        self.scheduler:step(0)
+        self:request_page(visible_page)
+        self.scheduler:step(0)
+    end
+    self.scheduler:run_until_idle(8, n)
     self:_sync_mirrors()
 
     local path = self.store:get_local(n)

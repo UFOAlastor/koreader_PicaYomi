@@ -60,15 +60,20 @@ function ReadingPosition.clear(comic_id, order, source_id)
     return a or b
 end
 
+local function history_page(comic_id, order, source_id)
+    local item = require("model.comic"):getHistoryItem(comic_id, source_id)
+    if not item or tostring(item.episode) ~= tostring(order) then return end
+    local page = tonumber(item.page)
+    if page and page >= 1 and page % 1 == 0 then return page end
+end
+
 -- A reading-cache cleanup can remove KOReader's sidecar. Recreate only its
 -- missing page from durable, source-scoped history; an existing sidecar wins.
 function ReadingPosition.restore(path, comic_id, order, source_id, page_count)
     if not path or lfs.attributes(path,"mode")~="file" then return false end
     local ok,restored=pcall(function()
-        local item=require("model.comic"):getHistoryItem(comic_id,source_id)
-        if not item or tostring(item.episode)~=tostring(order) then return false end
-        local page=tonumber(item.page)
-        if not page or page<1 or page%1~=0 then return false end
+        local page=history_page(comic_id,order,source_id)
+        if not page then return false end
         local ds=require("docsettings"):open(path)
         if tonumber(ds:readSetting("last_page")) then return false end
         ds:saveSetting("last_page",math.min(page,math.max(1,page_count or page)))
@@ -80,9 +85,13 @@ end
 
 -- Read the same sidecar that ReaderPaging will restore. This is a prefetch
 -- hint only: never modify saved progress or change the reader's own restore.
-function ReadingPosition.page(path,page_count)
+function ReadingPosition.page(path,page_count,comic_id,order,source_id)
     local ok,value=pcall(function()return require("docsettings"):open(path):readSetting("last_page")end)
     local page=ok and tonumber(value)
+    if not page and comic_id then
+        ok,value=pcall(history_page,comic_id,order,source_id)
+        page=ok and value
+    end
     if not page or page~=page or page<1 or page==math.huge then return 1 end
     return math.min(math.floor(page),math.max(1,page_count or 1))
 end

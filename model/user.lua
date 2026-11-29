@@ -29,15 +29,15 @@ local function profileKey(source_id)
     return "source_profile." .. (source_id or "unknown")
 end
 
---- 读取当前源缓存的用户资料
-function UserModel:getUserProfile()
+--- 账号页先读缓存，缓存未命中时由可取消的资料请求恢复账号。
+function UserModel:getUserProfile(cache_only)
     local source = currentSource()
     if not source then
         return nil
     end
 
     local profile = SecretStore.get_json(profileKey(source.identifier))
-    if profile then
+    if profile or cache_only then
         return profile
     end
 

@@ -261,7 +261,7 @@ function Home:createMainMenu()
     end
     source_action.label=(novel and _("小说源: ") or _("漫画源: "))..(source and source.name or _("选择内容源")).."  ›"
     source_action.align="left"
-    self.account_item.label=has("login") and not (source.isLoggedIn and source:isLoggedIn()) and _("登录") or _("账号")
+    self.account_item.label=has("login") and not require("source.capabilities").hasAccount(source) and _("登录") or _("账号")
     local search=by_text[novel and _("搜索小说") or _("搜索漫画")]
     local search_action={text=_("搜索"),enabled=search~=nil,callback=search and search.callback}
     local exit={text=_("退出"),callback=leave_home}
@@ -307,7 +307,7 @@ function Home:refreshFavoritesLabel()
     if self.account_item then
         local label=_("账号管理")
         if self.account_item.text~=label then self.account_item.text=label;changed=true end
-        local account_label=self.account_item.enabled and not (self.source and self.source.isLoggedIn and self.source:isLoggedIn()) and _("登录") or _("账号")
+        local account_label=self.account_item.enabled and not require("source.capabilities").hasAccount(self.source) and _("登录") or _("账号")
         if self.account_item.label~=account_label then self.account_item.label=account_label;changed=true end
     end
     if changed then

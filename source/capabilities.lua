@@ -9,6 +9,13 @@ local methods = {
     favorites={"getFavorites","addFavorite","removeFavorite"}, comments={"getComments"}, comment_details={"getCommentDetails"},
     download={"getAllChapterImages","imageHeaders"},
 }
+function C.canRecoverSession(source)
+    local ok, available = pcall(function() return source and source.canRecoverSession and source:canRecoverSession() end)
+    return ok and available == true
+end
+function C.hasAccount(source)
+    return source and ((source.isLoggedIn and source:isLoggedIn()) or C.canRecoverSession(source))
+end
 function C.needsLogin(source, name)
     if not source or source._offline then return false end
     local caps = source.capabilities or {}
@@ -16,8 +23,7 @@ function C.needsLogin(source, name)
     if not required then return false end
     local ok, logged = pcall(function() return source:isLoggedIn() end)
     if ok and logged==true then return false end
-    local recovered,available=pcall(function()return source.canRecoverSession and source:canRecoverSession()end)
-    return not recovered or available~=true
+    return not C.canRecoverSession(source)
 end
 function C.query(source, name)
     local caps = source and source.capabilities or {}

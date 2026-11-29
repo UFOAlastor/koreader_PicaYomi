@@ -4,11 +4,17 @@
 
 ### 中文
 
+- 打开在线漫画时，自动判断版式可以同时加载第一页或续读页。图片就绪后，缓存容量检查分批在后台执行。
+- 更新禁漫天堂源至 1.1.6 后，较早章节的漫画页会按原顺序显示。
+- 源保存了账号时，首页会显示「账号」。打开账号页可自动恢复登录，同时打开多个页面会共用一次恢复。
 - 修复提交图片验证码后，等待搜索结果时 KOReader 可能闪退的问题。
 - 主程序回退时会保留兼容源版本。再次升级主程序后，可以更新源，也可以在源详情中重试以前加载失败的版本。
 
 ### English
 
+- When opening an online comic, the reader can load your first or resumed page while it determines the layout. Cache size checks now run in the background in small batches.
+- Updating the JM source to 1.1.6 restores the original row order on pages from older chapters.
+- The home screen shows Account when a saved login is available. Opening it restores the session, and concurrent pages share one sign-in.
 - Fixed a crash while waiting for search results after submitting an image verification code.
 - Rolling back the plugin keeps a compatible source available. After upgrading the plugin again, you can update the source or retry a previously failed version from its settings.
 

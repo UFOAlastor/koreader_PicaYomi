@@ -48,6 +48,10 @@ function AuthAPI:isLoggedIn()
     return source and source:isLoggedIn() or false
 end
 
+function AuthAPI:canRecoverSession()
+    return require("source.capabilities").canRecoverSession(currentSource())
+end
+
 --- 登录
 -- @param a: 账号 (picacg 为用户名/邮箱)
 -- @param b: 密码
@@ -82,7 +86,8 @@ function AuthAPI:getProfile()
     if not source then
         return false, nil, "没有可用的源"
     end
-    if not source:isLoggedIn() then
+    local logged = source:isLoggedIn()
+    if not logged and not require("source.capabilities").canRecoverSession(source) then
         return false, nil, "未登录"
     end
 
@@ -91,7 +96,7 @@ function AuthAPI:getProfile()
         math.floor(os.time() / 3600)
 
     -- 命中缓存
-    local cached = cache:getData(cache_key)
+    local cached = logged and cache:getData(cache_key)
     if cached then
         return true, cached
     end

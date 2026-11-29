@@ -44,6 +44,10 @@ function Async.reap(pid)
     sweep(true)
 end
 
+function Async.currentTask()
+    return not in_worker and tasks[coroutine.running()] or nil
+end
+
 function Async.active()
     local co = coroutine.running()
     return not in_worker and co and tasks[co] ~= nil

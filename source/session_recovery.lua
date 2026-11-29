@@ -73,13 +73,29 @@ function R.wrap(source,ctx,hooks)
   if epoch~=started or scope()~=origin then return error_result('cancelled','登录状态已改变，请重试')end
   if revision~=seen and logged()then return true end
   local now=ctx.clock.now()
+  local async=require('network.async_task')
+  local pending=flight
+  local task=async.currentTask()
+  if pending and async.active() and not (task and task==pending.task) then
+   while flight==pending and not (pending.task and pending.task.done) and now<pending.until_at do
+    async.wait(math.min(0.25,pending.until_at-now))
+    now=ctx.clock.now()
+   end
+   if epoch~=started or scope()~=origin then return error_result('cancelled','登录状态已改变，请重试')end
+   if pending.ok~=nil then return pending.ok,nil,pending.err end
+  end
+  if flight and flight.task and flight.task.done then
+   -- Closing the owning page discards its coroutine before login can return.
+   flight=nil;next_attempt=0
+  end
   if flight and now<flight.until_at then return error_result('network','正在恢复登录，请稍后重试')end
   if now<next_attempt then return error_result('network','恢复登录暂未成功，请稍后重试')end
   local saved=credentials()
   if not saved then return error_result('auth_expired','登录已过期，请重新登录')end
-  local attempt={until_at=now+R.TIMEOUT};flight=attempt;next_attempt=now+R.COOLDOWN
+  local attempt={until_at=now+R.TIMEOUT,task=task};flight=attempt;next_attempt=now+R.COOLDOWN
   local function valid()return epoch==started and scope()==origin and flight==attempt and ctx.clock.now()<attempt.until_at end
   local ok,data,err=run(login,{n=2,saved.username,saved.password},valid,R.TIMEOUT)
+  attempt.ok,attempt.err=ok,err
   if flight==attempt then
    flight=nil;next_attempt=ctx.clock.now()+R.COOLDOWN
    if ok then revision=revision+1

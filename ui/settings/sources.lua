@@ -224,9 +224,18 @@ function Sources:source(id)
     local names = { search="搜索", recommendations="推荐", latest="最新", categories="分类", rankings="排行", login="登录", comments="评论", download="下载" }
     local features = {}; for k,label in pairs(names) do if caps[k] then features[#features+1]=label end end; table.sort(features)
     items[#items + 1] = { text = "支持：" .. table.concat(features, "、"), enabled = false }
-    if m.errors[id] then
-        items[#items + 1] = { text = "加载失败：" .. require("ui.common.error_message").describe(m.errors[id]), enabled = false }
-        items[#items + 1] = { text = "重试失败版本", callback = function() self:changeSource(function() return m:retry(id) end) end }
+    local failed=rec.failed
+    local retryable=failed and m:canRetry(id,failed)
+    local failure=m.errors[id] or (retryable and rec.quarantine[failed])
+    if failure and not rec.pending then
+        local reason=require("ui.common.error_message").describe(failure)
+        if retryable and reason=="请先升级 PicaYomi" then reason="当时的 PicaYomi 版本过低" end
+        items[#items + 1] = { text = "上次加载失败："..reason, enabled = false }
+    end
+    if retryable then
+        items[#items + 1] = { text = "重试失败版本", callback = function()
+            self:changeSource(function() return Manager.instance(true):retry(id,failed) end)
+        end }
     end
     items[#items + 1] = { text = rec.enabled and "禁用" or "启用", callback = function()
         self:changeSource(function() return m:enable(id, not rec.enabled) end)
@@ -367,7 +376,12 @@ function Sources:updateRepository(url,manager)
             local status=m:candidate(url,entry.id)
             if status.code~="latest" then
                 stats.skipped=stats.skipped+1
-                lines[#lines+1]=(entry.name or entry.id).."："..status.label
+                local label=status.label
+                local rec=m.state.sources[entry.id]
+                if status.code=="quarantined" and m:canRetry(entry.id,rec.failed) then
+                    label=label.."，可在源管理中点开此源，选择“重试失败版本”"
+                end
+                lines[#lines+1]=(entry.name or entry.id).."："..label
             end
         end
     end

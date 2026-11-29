@@ -134,6 +134,9 @@ function LoadingTask.pauseNotice()
     local cancel=notice.dismiss_callback
     LoadingTask.close(notice)
     return function()
+        -- Closing a KOReader notice frees its text buffers. Rebuild its
+        -- widgets before the network wait can repaint the notice.
+        notice:init()
         notice.dismiss_callback=cancel
         UIManager:show(notice,"ui")
     end

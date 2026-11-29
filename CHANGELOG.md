@@ -1,5 +1,17 @@
 # 更新记录
 
+## 1.6.11 — 2026-11-29
+
+### 中文
+
+- 修复提交图片验证码后，等待搜索结果时 KOReader 可能闪退的问题。
+- 主程序回退时会保留兼容源版本。再次升级主程序后，可以更新源，也可以在源详情中重试以前加载失败的版本。
+
+### English
+
+- Fixed a crash while waiting for search results after submitting an image verification code.
+- Rolling back the plugin keeps a compatible source available. After upgrading the plugin again, you can update the source or retry a previously failed version from its settings.
+
 ## 1.6.10 — 2026-11-29
 
 ### 中文

@@ -310,9 +310,24 @@ function Manager:restoreBundled(id)
     state.sources[id],state.removed[id]=r,nil
     return self:_save(state)
 end
+function Manager:canRetry(id,hash)
+    local r=self.state.sources[id]
+    if not r or not hash or r.failed~=hash or not r.quarantine[hash] or r.pending or r.pinned then return false end
+    if r.origin=="local" or r.origin=="bundled" then return true end
+    local repo=self.state.repositories[r.origin]
+    if not repo or repo.public_key~=r.public_key then return false end
+    for _,entry in ipairs(repo.sources) do
+        if entry.id==id and entry.sha256==hash and (not r.publisher_id or entry.publisher_id==r.publisher_id) then
+            return not entry.revoked and Catalog.compatible(entry,self.host_version)
+                and Bundle.compare(entry.version,r.manifest.version)>=0
+        end
+    end
+    return false
+end
 function Manager:retry(id,hash)
     local state=copy(self.state); local r=assert(state.sources[id],"源未安装")
-    hash=hash or r.failed or r.current
+    hash=hash or r.failed
+    assert(self:canRetry(id,hash),"此版本当前不可重试，请重新检查更新")
     local pkg=self:_package(id,hash)
     assert((pkg.manifest.data_schema_version or 1)==(r.manifest.data_schema_version or 1),"数据格式不兼容")
     r.quarantine[hash]=nil; r.current,r.pending,r.manifest=hash,hash,pkg.manifest
@@ -388,11 +403,21 @@ function Manager:loadSources(registry)
                 s.manifest=self:_package(id,target).manifest
                 self:_save(state); return source
             end
-            local ok,source=pcall(activate,hash)
+            -- The persisted manifest describes current. A host rollback can exclude
+            -- that package before any of its code runs. Keep it eligible on upgrade.
+            local incompatible=hash==r.current and not r.quarantine[hash]
+                and not Catalog.compatible(r.manifest,self.host_version)
+            local ok,source
+            if incompatible then
+                source="当前 PicaYomi 版本不支持此源版本"
+            else
+                ok,source=pcall(activate,hash)
+            end
             if not ok then
                 self.errors[id]=tostring(source)
                 local state=copy(self.state); local s=state.sources[id]
-                s.activating=nil; s.pending=nil; s.quarantine[hash]=tostring(source); s.failed=hash
+                s.activating=nil; s.pending=nil
+                if not incompatible then s.quarantine[hash]=tostring(source); s.failed=hash end
                 self:_save(state)
                 local fallback=r.active and r.active~=hash and r.active or r.last_good
                 if fallback and fallback~=hash then

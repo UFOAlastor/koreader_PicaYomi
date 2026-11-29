@@ -55,9 +55,13 @@ function C.candidate(repo,rec,id,host)
             if rec and e.version==rec.manifest.version and e.revoked then revoked=true end
             if not rec or B.compare(e.version,rec.manifest.version)>0 then
                 newer=true
-                if not e.revoked and not (rec and rec.quarantine and rec.quarantine[e.sha256]) and C.compatible(e,host) then
-                    if not status.entry or B.compare(e.version,status.entry.version)>0 then status.entry=e end
-                elseif rec and rec.quarantine and rec.quarantine[e.sha256] then quarantined=true end
+                if not e.revoked and C.compatible(e,host) then
+                    if rec and rec.quarantine and rec.quarantine[e.sha256] then
+                        quarantined=true
+                    elseif not status.entry or B.compare(e.version,status.entry.version)>0 then
+                        status.entry=e
+                    end
+                end
             end
         end
     end

@@ -208,6 +208,7 @@ function SDK.create(id, settings, trusted_legacy, cache_version, api_version, ma
         if logger.enabled then require("util.diag").mark(safe_log(value)) end
     end}
     ctx.error=require("source.contract").error
+    ctx.verification={image=require("source.contract").imageChallenge}
     ctx.imageRequest=function(resource,headers,timeout)
         return true,{url=resource.url,method="GET",headers=headers or {},timeout=timeout or 20},nil
     end

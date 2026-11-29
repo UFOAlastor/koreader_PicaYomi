@@ -1,5 +1,17 @@
 # 更新记录
 
+## 1.6.10 — 2026-11-29
+
+### 中文
+
+- 哔哩轻小说源 1.0.7 支持游客在阅读器上输入图片验证码。点击「换一张」会在原处更新图片，保留键盘和已输入的文字；换图失败可直接重试，全部源搜索会保留其他源的结果。
+- 在详情页收藏或取消收藏时保留当前章节屏。刷新详情和离开页面时更及时地释放图像和封面请求，前台请求超时也能及时显示失败提示。
+
+### English
+
+- Bilinovel source 1.0.7 supports guest image verification in the reader. Refreshing the image keeps the keyboard and entered text in place. Failed refreshes can be retried, and searches across sources retain results from other sources.
+- Adding or removing a favorite keeps your place in the chapter list. Refreshing or leaving the detail page releases images and cover requests sooner, and foreground requests can show a timeout promptly.
+
 ## 1.6.9 — 2026-11-29
 
 ### 中文

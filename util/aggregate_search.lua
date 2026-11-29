@@ -159,9 +159,21 @@ function M:start(opts)
                     if Caps.needsLogin(source,"search")then error("请先登录"..(source.name or source.identifier).."账号")end
                     if opts.admit and not opts.admit()then error("可用内存不足，已保留取得的结果")end
                     last_request[source]=clock()
-                    local ok,data,err=source:search(self.keyword,state.page)
+                    local reply=opts.verification and opts.verification[source]
+                    if reply then opts.verification[source]=nil end
+                    local ok, data, err
+                    local fetched = opts.fetched and opts.fetched[source]
+                    if fetched then
+                        ok, data = true, fetched.data
+                        opts.fetched[source] = nil
+                    else
+                        ok,data,err=source:search(self.keyword,state.page,nil,nil,reply and {verification=reply})
+                    end
                     if not self.active or state.status~="running"then return end
                     if clock()>=deadline then finish(true);return end
+                    if not ok and type(err)=="table" and err.code=="verification_required" then
+                        state.challenge=err;failed(state,"该源需要输入图片验证码，请点击重试");return
+                    end
                     if not ok then error(require("ui.common.error_message").describe(err))end
                     local more=receive(state,data)
                     state.task=nil;self.running=self.running-1

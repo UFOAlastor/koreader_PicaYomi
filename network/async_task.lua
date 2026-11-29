@@ -148,6 +148,9 @@ function Async.run(fn, opts)
     end
     local resume
     local function fail(err)
+        -- A worker that missed its deadline may still be stuck in I/O.
+        -- Report the error now and reap its PID through the normal UI timer.
+        if opts.nonblocking_on_error then task.nonblocking = true end
         finish(opts.on_error,tostring(err))
     end
     local function schedule_poll()
@@ -251,6 +254,7 @@ function Async.run(fn, opts)
                     if child._on_done==wake then child._on_done=nil end
                 end
                 task.join_cleanup=nil
+                if yielded.on_cleanup then yielded.on_cleanup() end
             end
             local function cancelled()
                 if not opts.is_cancelled then return false end

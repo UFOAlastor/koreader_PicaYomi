@@ -364,7 +364,9 @@ function Search:performSearch()
     self.search_task=LoadingTask.background(loading,function()
         if not current()then LoadingTask.close(loading);return end
         local success,data,err=LoadingTask.call(loading,function()
-            return self.comic_api:searchComics(keyword,page,sort)
+            return require("ui.common.source_verification").run(source,function(context)
+                return self.comic_api:searchComics(keyword,page,sort,context)
+            end)
         end)
         if not current()then return end
         if success and data then
@@ -373,6 +375,7 @@ function Search:performSearch()
             self.result_has_more=data.has_more;self.total_count=data.total
             self:showSearchResults()
         else
+            if type(err)=="table" and err.code=="cancelled" then return end
             local reason=require("ui.common.error_message").describe(err)
             if reason:find("浏览器验证",1,true) then
                 UIManager:show(ConfirmBox:new{
@@ -432,12 +435,16 @@ function Search:showSearchResults()
         table.insert(comics, self.comic_model:processComicData(comic))
     end
 
-    local function fetch(page)
-        return self.comic_api:searchComics(self.current_keyword, page, self.current_sort)
+    local source=require("source.registry"):getCurrent()
+    local function fetch(page,silent)
+        return require("ui.common.source_verification").run(source,function(context)
+            return self.comic_api:searchComics(self.current_keyword, page, self.current_sort,context)
+        end,silent)
     end
 
     self.result_menu = VisualComicList:new{
         title = T(_("搜索结果: %1"), self.current_keyword),
+        source = source,
         comics = comics,
         -- 单层分页: 翻到缓冲区末尾时由列表自己按需补货
         server_page = self.current_page,
@@ -551,7 +558,26 @@ function Search:performAggregateSearch(retry)
     UIManager:show(loading,"ui");UIManager:forceRePaint()
     self.search_task=LoadingTask.background(loading,function()
         if not current()then LoadingTask.close(loading);return end
-        batch:start{on_progress=function(p)
+        local replies, fetched = {}, {}
+        if previous then
+            for _,entry in ipairs(sources) do
+                local state=previous.states[entry.identifier]
+                if state and state.challenge then
+                    local function refresh(context)
+                        local ok, data, err = entry:search(batch.keyword, state.page, nil, nil, context)
+                        if not ok and type(err)=="table" and err.code=="verification_required" then
+                            state.challenge = err
+                        end
+                        return ok, data, err
+                    end
+                    local reply, result = require("ui.common.source_verification").prompt(entry, state.challenge, false, refresh)
+                    if not reply and not result then LoadingTask.close(loading);self.aggregate_batch=previous;return end
+                    replies[entry]=reply
+                    fetched[entry]=result
+                end
+            end
+        end
+        batch:start{verification=replies,fetched=fetched,on_progress=function(p)
             if current()and not loading.closed then
                 loading:update{message="正在搜索",completed=p.finished,total=p.total}
             end

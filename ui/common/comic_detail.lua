@@ -701,6 +701,8 @@ local DESC_LINE_H = 24
 -- @param keep_screen 可选: 重建后停在第几屏 (缺省 1)。页脚/详情刷新时用 ——
 --        否则每次刷新都会把章节列表跳回第一屏。
 function ComicDetail:buildContent(keep_screen, after_reading)
+    local previous = self[1]
+    local previous_group = self.content_group
     local header_h = Screen:scaleBySize(
         136 + HEADER_PADDING * 2 + DESC_LINE_H * DESC_LINES + 6)
     self.page_text = TextWidget:new{
@@ -754,6 +756,13 @@ function ComicDetail:buildContent(keep_screen, after_reading)
         self.list_view.onSwipe = function() return nil end
     end
 
+    self.content_group = VerticalGroup:new{
+        align = "left",
+        header,
+        self.list_view,
+        self.page_status,
+        footer,
+    }
     self[1] = FrameContainer:new{
         padding = 0,
         margin = 0,
@@ -761,14 +770,14 @@ function ComicDetail:buildContent(keep_screen, after_reading)
         background = Blitbuffer.COLOR_WHITE,
         width = self.width,
         height = self.height,
-        VerticalGroup:new{
-            align = "left",
-            header,
-            self.list_view,
-            self.page_status,
-            footer,
-        },
+        self.content_group,
     }
+    if previous_group then
+        -- The reading return transfers the header, including its decoded cover.
+        -- Release only widgets that no longer belong to the visible page.
+        if previous_group[1] == header then table.remove(previous_group, 1) end
+        previous:free()
+    end
 end
 
 --- 当前屏能放几行
@@ -1675,14 +1684,17 @@ function ComicDetail:loadCover()
     if not self.source then return end
 
     self.cover_loading = true
-    CoverCache.ensure(self.source, self.source_id, self.comic, function(path)
+    local unsubscribe = CoverCache.ensure(self.source, self.source_id, self.comic, function(path)
         self.cover_loading = false
+        self._unsubscribe_cover = nil
         if not path then return end
         -- 页面已关闭: 别再重建/刷新死控件 (会刷到当前画面上去, 见列表页 onCloseWidget)
         if self._closed then return end
         self.cover_loaded = true
         self:refresh()
     end)
+    -- A cache hit may already have delivered the result synchronously.
+    if self.cover_loading then self._unsubscribe_cover = unsubscribe end
 end
 
 --- 让收藏按钮文案与当前收藏状态保持一致
@@ -1884,15 +1896,27 @@ function ComicDetail:syncFavoriteLabel()
         or ((self.comic and self.comic.isFavourite) and _("取消收藏") or _("收藏"))
     if fa.label == want then return end
     fa.label = want
-    -- 构建期(list_view 还没建)只需把文案准备好; 之后才需要重建界面
-    if self.list_view then self:refresh() end
+    if self.content_group and not self._closed then
+        local old=self.footer_widget
+        local region=old.dimen and old.dimen:copy()
+        self.content_group[#self.content_group]=self:createFooter()
+        self.content_group:resetLayout()
+        old:free()
+        self:updatePageText()
+        UIManager:setDirty(self,"ui",region)
+    end
 end
 
 function ComicDetail:runFavoriteAction()
     if self.favorite_action and self.favorite_action.backend == "online"
         and not require("ui.common.source_access").check(self.source,"favorites") then return end
     if not self.favorite_action or not self.favorite_action.run then return end
+    local function logStage(stage)
+        local available = require("util.memory_guard").available_mb()
+        logger.notice("Picayomi favorite", stage, "available_MiB", available and math.floor(available) or "unknown")
+    end
     local function run()
+        logStage("start")
         LoadingTask.run{
             message = self.favorite_action.loading_text or _("处理中..."),
             delay = 0.1,
@@ -1904,6 +1928,7 @@ function ComicDetail:runFavoriteAction()
                 return r_ok, nil, r_err
             end,
             on_done = function(ok, _data, err)
+                logStage(ok and "write_ok" or "write_failed")
                 if ok then
                     UIManager:show(InfoMessage:new{ text = self.favorite_action.success_text or _("操作成功"), timeout = 1 }, "ui")
                     if self.favorite_action.after_success then
@@ -1911,6 +1936,7 @@ function ComicDetail:runFavoriteAction()
                     end
                     -- 状态变了, 文案要跟上 (入口可能忘了更新, 这里统一兜底)
                     self:syncFavoriteLabel()
+                    logStage("view_updated")
                 else
                     UIManager:show(InfoMessage:new{
                         text = T(_("操作失败: %1"), require("ui.common.error_message").describe(err)),
@@ -2038,15 +2064,17 @@ function ComicDetail:searchByKeyword(keyword, sort)
         }, "ui")
     end
 
-    -- 抛异常时也关掉提示, 否则"搜索【…】…"永久盖屏 (见 loading_task 注释)
-    -- 不传 delay: 这里保持同步取数 (调用方紧接着就要用结果开新列表),
-    -- 提示照样看得见 —— run 在取数前已经 forceRePaint 过一次。
     LoadingTask.run{
+        async = true,
+        is_cancelled = function() return self._closed end,
         message = T(_("搜索【%1】…"), keyword),
         fetch = function()
-            return self.source:search(keyword, 1, sort or self.related_sort)
+            return require("ui.common.source_verification").run(self.source,function(context)
+                return self.source:search(keyword,1,sort or self.related_sort,nil,context)
+            end)
         end,
         on_done = function(ok, data, err)
+            if self._closed or type(err)=="table" and err.code=="cancelled" then return end
             if not ok or not data or type(data.comics) ~= "table" or #data.comics == 0 then
                 UIManager:show(InfoMessage:new{
                     text = err and require("ui.common.error_message").describe(err) or T(self:isNovel() and _("没有找到与【%1】相关的小说") or _("没有找到与【%1】相关的漫画"), keyword),
@@ -2082,7 +2110,11 @@ function ComicDetail:showRelatedResults(keyword, data)
         server_page = data.page or 1,
         total_pages = data.pages, server_page_size = data.page_size,
         total_count = data.total,
-        fetch_page = function(p) return source:search(keyword, p, page.related_sort) end,
+        fetch_page = function(p,silent)
+            return require("ui.common.source_verification").run(source,function(context)
+                return source:search(keyword,p,page.related_sort,nil,context)
+            end,silent)
+        end,
         processor = function(raw) return model:processComicData(raw) end,
         -- 结果列表也支持排序 (换排序 = 用新排序重搜第一页)
         sort_options = (source.getSortOptions and source:getSortOptions("search")) or {},
@@ -2240,6 +2272,11 @@ end
 function ComicDetail:onCloseWidget()
     if self._closed then return end
     self._closed = true
+    if self._unsubscribe_cover then
+        self._unsubscribe_cover()
+        self._unsubscribe_cover = nil
+        self.cover_loading = false
+    end
     if self._novel_session and self._novel_session.close then self._novel_session.close() end
     if self._novel_task then self._novel_task:cancel();self._novel_task=nil end
     -- 先落标记: 之后的异步封面回调据此放弃刷新死控件 (见 loadCover)

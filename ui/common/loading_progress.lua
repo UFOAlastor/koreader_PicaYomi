@@ -58,6 +58,7 @@ function Progress:update(progress)
     UI:setDirty("all","ui",area)
 end
 function Progress:onShow()
+    self.closed=false
     Info.onShow(self)
     self.refresh_tick=function()
         if self.closed then return end

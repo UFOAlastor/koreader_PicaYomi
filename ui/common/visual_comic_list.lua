@@ -1051,6 +1051,11 @@ function VisualComicList:loadServerPage(page, notify, display_page)
                 return
             end
 
+            if type(err)=="table" and err.code=="cancelled" then
+                self.prefetch_blocked=true
+                if notify then notify(false) end
+                return
+            end
             if not ok or type(data) ~= "table" then
                 logger.warn("Picayomi List: 取第 " .. tostring(page) .. " 页失败: "
                     .. tostring(err or ok))
@@ -1163,7 +1168,7 @@ function VisualComicList:fetchMore(silent, on_done)
 
         -- 必须 pcall: 抛异常时若走不到 close(loading),
         -- 那个不会自动关闭的加载提示会永久盖住屏幕。
-        local pok, ok, data, err = pcall(self.fetch_page, page)
+        local pok, ok, data, err = pcall(self.fetch_page, page, silent)
         if loading then LoadingTask.close(loading) end
         self.loading_more = false
 
@@ -1189,6 +1194,12 @@ function VisualComicList:fetchMore(silent, on_done)
         -- 没有任何提示, 看起来就是"翻到最后一页就失败了"。
         -- 现在: 失败只提示 + 保留 has_more (手动点"下页"可以重试), 只有**真的取回
         -- 空列表**才算到底。
+        if type(err)=="table" and err.code=="cancelled" then
+            self.prefetch_blocked=true
+            self:updatePageButtons()
+            if on_done then on_done(false) end
+            return
+        end
         if not ok then
             logger.warn("Picayomi VisualComicList: 补货失败", "source", self.source_id or "unknown", "page", page, require("util.log_redact").text(tostring(err)))
             -- 不再自动预取 (否则失败会自己循环), 但手动"下页"仍然放行

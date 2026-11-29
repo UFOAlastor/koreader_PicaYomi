@@ -431,6 +431,7 @@ function Runtime.new(source,manifest,digest,extension_context)
             context=args[3];args[3]=nil
         end
         if method=="getComicDetail" then context=type(args[2])=="table" and args[2] or nil;args[2]=nil end
+        if method=="search" and not legacy then context=args[5];args[5]=nil end
         if method=="getCategories" then context=type(args[1])=="table" and args[1] or nil;args[1]=nil end
         local canonical=method
         if not legacy then canonical=({getComicDetail="getManga",getAllChapterImages="getPages",getChapterImages="getPages",getComics="getLatest"})[method] or method end
@@ -504,7 +505,7 @@ function Runtime.new(source,manifest,digest,extension_context)
             end
             return ok and data or nil,not ok and message(err) or nil
         end
-        if not ok then return false,nil,message(err) end
+        if not ok then return false,nil,err and err.code=="verification_required" and err or message(err) end
         if method=="getComicDetail" then return true,project(data,"manga") end
         if not legacy and method=="getCategories" then
             for _,item in ipairs(data) do item._id=item.id end

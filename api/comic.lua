@@ -166,10 +166,10 @@ function ComicAPI:removeFavorite(comicId)
 end
 
 -- 搜索漫画
-function ComicAPI:searchComics(keyword, page, sort)
+function ComicAPI:searchComics(keyword, page, sort, context)
     local source = getSource()
     if not source then return false, nil, "源未初始化" end
-    return source:search(keyword, page, sort)
+    return source:search(keyword, page, sort, nil, context)
 end
 
 -- 获取排行榜

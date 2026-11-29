@@ -1,6 +1,6 @@
 -- Canonical source data. This module has no UI, platform or network dependency.
 local C = { MAX_ITEMS=20000, MAX_NODES=200000, MAX_DEPTH=12, MAX_STRING=262144, MAX_ID=512, MAX_BYTES=8*1024*1024 }
-local codes={unsupported=true,auth_required=true,auth_expired=true,network=true,timeout=true,
+local codes={verification_required=true,unsupported=true,auth_required=true,auth_expired=true,network=true,timeout=true,
     rate_limited=true,not_found=true,protocol_changed=true,invalid_response=true,cancelled=true,resource_limit=true}
 function C.error(code,message,operation,field,retryable)
     assert(codes[code],"unknown source error")
@@ -319,7 +319,29 @@ function C.protect(operation,fn,...)
     if type(result)=="table" and codes[result.code] then result.operation=operation; return false,nil,result end
     return false,nil,C.error("invalid_response","源返回值无效",operation)
 end
+-- A source retains its form and session. The host receives only an opaque
+-- correlation id and a bounded raster, never cookies or submission URLs.
+function C.imageChallenge(id,image,length)
+    if type(id)~="string" or #id>128 or not id:match("^[%w_.%-]+$") or
+            type(image)~="string" or #image>128*1024 or
+            (length~=nil and (type(length)~="number" or length%1~=0 or length<1 or length>128)) then
+        return C.error("invalid_response","验证码数据无效")
+    end
+    local w,h,format=require("util.image_size").from_data(image)
+    if not w or w<1 or h<1 or w>1024 or h>512 or w*h>262144 or
+            (format~="jpeg" and format~="png" and format~="gif") then
+        return C.error("invalid_response","验证码图片无效")
+    end
+    local err=C.error("verification_required","请输入图片中的验证码")
+    err.id,err.image,err.length=id,image,length
+    return err
+end
 function C.sourceError(value,operation)
+    if type(value)=="table" and value.code=="verification_required" then
+        local err=C.imageChallenge(value.id,value.image,value.length)
+        err.operation=operation
+        return err
+    end
     if type(value)=="table" and codes[value.code] and type(value.message)=="string" and type(value.retryable)=="boolean" then
         return C.error(value.code,value.message,operation,value.field,value.retryable)
     end

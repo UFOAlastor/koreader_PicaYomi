@@ -124,6 +124,21 @@ function LoadingTask.close(loading)
     UIManager:close(loading, "ui")
 end
 
+-- Each foreground coroutine owns its own waiting notice. Remove it from the
+-- window stack while the operation waits for user input. Programmatic close
+-- must not trigger the tap-to-cancel callback.
+local task_notices=setmetatable({},{__mode="k"})
+function LoadingTask.pauseNotice()
+    local notice=task_notices[coroutine.running()]
+    if not notice or not UIManager:isWidgetShown(notice) then return end
+    local cancel=notice.dismiss_callback
+    LoadingTask.close(notice)
+    return function()
+        notice.dismiss_callback=cancel
+        UIManager:show(notice,"ui")
+    end
+end
+
 -- Run a UI continuation whose HTTP calls yield to background workers.
 -- Cancellation drops the continuation, so late responses cannot reopen pages.
 function LoadingTask.background(loading, fn, opts)
@@ -153,9 +168,14 @@ function LoadingTask.background(loading, fn, opts)
         if handle.cancelled then return end
         if LoadingTask.suspended then cancelled();return end
         handle.task = require("network.async_task").run(function()
-            fn();handles[handle]=nil
+            local owner=coroutine.running()
+            if owner then task_notices[owner]=loading end
+            fn()
+            if owner then task_notices[owner]=nil end
+            handles[handle]=nil
         end, {
             timeout = opts.timeout,
+            nonblocking_on_error = true,
             reuse_worker = opts.reuse_worker,
             is_cancelled = opts.is_cancelled,
             on_cancel = cancelled,

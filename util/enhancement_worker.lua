@@ -41,11 +41,12 @@ function M.render(s)
     local target=BB.new(s.width,s.height,s.color and BB.TYPE_BBRGB32 or BB.TYPE_BB8)
     local ok,err=pcall(function()
         local dc=require('ffi/drawcontext').new();dc:setZoom(s.zoom);dc:setRotate(0)
+        local luma_state={}
         local done=require('util.image_region_render').draw({size=s.size,path=s.input,format=s.format,color=s.color,
             post_plan=s.post_plan,mode=s.mode,adaptive=s.adaptive,budget=budget,filter=filter,resize=resize,
             bypassed=function()return bypass end,failed=failed,
             decode=function(format,y,height,grant,zoom,input)
-                return require('util.image_region_decode').decode(s.input,s.size,s.color,s.post_plan,format,y,height,grant,zoom,input)
+                return require('util.image_region_decode').decode(s.input,s.size,s.color,s.post_plan,format,y,height,grant,zoom,input,luma_state)
             end},dc,target,0,0)
         assert(done,'incomplete raster')
         if not bypass then assert(Enhance.apply(target,Enhance.tone(s.mode,s.tone)))end

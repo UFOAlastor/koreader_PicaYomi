@@ -108,17 +108,21 @@ local function parse_jpeg(d, coefficients)
                     local n=d:byte(pos+9)
                     if marker~=0xC2 or d:byte(pos+4)~=8 or not n or (n~=1 and n~=3 and n~=4)
                         or seg~=8+3*n or pos+1+seg>len or not w or not h or w<1 or h<1 then return nil end
-                    local factors,ids,blocks,maxh,maxv={},{},0,0,0
+                    local factors,ids,order,blocks,maxh,maxv={},{},{},0,0,0
                     for c=0,n-1 do
                         local id,sample,table_id=d:byte(pos+10+c*3,pos+12+c*3)
                         local sh,sv=math.floor(sample/16),sample%16
                         if ids[id] or sh<1 or sh>4 or sv<1 or sv>4 or table_id>3 then return nil end
-                        ids[id]=true;factors[#factors+1]={sh,sv}
+                        ids[id]=true;order[c+1]=id;factors[#factors+1]={sh,sv}
                         blocks=blocks+sh*sv;maxh=math.max(maxh,sh);maxv=math.max(maxv,sv)
                     end
                     if blocks>10 then return nil end
                     for _,f in ipairs(factors)do if maxh%f[1]~=0 or maxv%f[2]~=0 then return nil end end
-                    return w,h,math.ceil(w/(8*maxh))*math.ceil(h/(8*maxv))*blocks*128
+                    local luma_eligible = n==3 and order[1]==1 and order[2]==2 and order[3]==3
+                        and factors[2][1]==1 and factors[2][2]==1
+                        and factors[3][1]==1 and factors[3][2]==1
+                        and factors[1][1]<=2 and factors[1][2]<=2
+                    return w,h,math.ceil(w/(8*maxh))*math.ceil(h/(8*maxv))*blocks*128,luma_eligible
                 end
                 if w and h and w > 0 and h > 0 then return w, h end
                 return nil
@@ -233,20 +237,27 @@ function ImageSize.from_file(path)
 end
 
 -- Refine only when the parsed dimensions match the native decoder header.
-function ImageSize.jpeg_coefficients(data,width,height)
+function ImageSize.jpeg_coefficients(data,width,height,grayscale)
     if type(data)~="string" or data:sub(1,2)~="\255\216" then return nil end
-    local w,h,bytes=parse_jpeg(data,true)
-    if w==width and h==height then return bytes end
+    local w,h,bytes,luma_eligible=parse_jpeg(data,true)
+    if w==width and h==height then
+        if grayscale and luma_eligible then
+            return math.ceil(w/8)*math.ceil(h/8)*128+1024*1024
+        end
+        return bytes
+    end
 end
 
--- Speculative JPEG decoding retains all components. A short or unfamiliar
--- header supplies no lower bound; the worker still enforces its own budget.
-function ImageSize.jpeg_prediction_minimum(path,size)
+-- Speculative JPEG decoding uses single-plane luma projection in grayscale
+-- mode for eligible 8-bit progressive YCbCr images, and retains all components
+-- otherwise. A short or unfamiliar header supplies no lower bound; the worker
+-- still enforces its own budget.
+function ImageSize.jpeg_prediction_minimum(path,size,color)
     local f=io.open(path,"rb")
     if not f then return end
     local data=f:read(4096)
     f:close()
-    return ImageSize.jpeg_coefficients(data,size.w,size.h)
+    return ImageSize.jpeg_coefficients(data,size.w,size.h,color==false)
 end
 
 return ImageSize

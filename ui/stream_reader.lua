@@ -548,22 +548,26 @@ function StreamSession:_sync_mirrors()
     self.prefetch_queue = {}
     if self.suspended or self.cancelled then return end
 
-    local function resume()
+    local function resume(full)
         self.store.prefetch_disabled = false
         self.prefetch_disabled = false
         local dir = self.scheduler.direction or 1
-        local page = self.scheduler.current_page + dir
-        self:prefetch(page, 1)
+        if full then
+            self:prefetch_around(self.scheduler.current_page, dir)
+        else
+            local page = self.scheduler.current_page + dir
+            self:prefetch(page, 1)
+        end
     end
     if self.consecutive_failures == 0 then
         self:_cancel_prefetch_timer()
-        resume()
+        resume(true)
     elseif not self._recover_prefetch and not self._probed_outage then
         local function probe()
             if self._recover_prefetch ~= probe then return end
             self._recover_prefetch = nil
             self._probed_outage = true
-            resume()
+            resume(false)
         end
         self._recover_prefetch = probe
         UIManager:scheduleIn(self.scheduler.policy.cooldown, probe)
@@ -1036,7 +1040,7 @@ end
 --
 -- 只影响"预取方向/窗口", 不在这里下载 (下载交给调度器, 见 request_page)。
 function StreamSession:on_page_turn(page, dir)
-    if self._prediction_doc then require("ui.enhancement_prefetch").cancel(self._prediction_doc)end
+    if self._prediction_doc then require("ui.enhancement_prefetch").cancel_unless_matching(self._prediction_doc, page, dir)end
     if self.cancelled then return end
     page = tonumber(page)
     if not page then return end
@@ -2111,11 +2115,12 @@ function StreamDocument:prefetch_spec(n,zoom,rotation,gamma,saturation)
     if s.suspended or s:configured_prefetch_count()==0 then return nil,"prefetch_paused" end
     if not self._last_render_page or s:page_state(self._last_render_page)~="ready" then return nil,"current_loading" end
     if (s.scheduler.direction or 1)<0 or n~=(self._last_render_page or 0)+1 then return nil,"direction" end
-    if not ImageEnhance.spatial(s.display_enhancement) or rotation~=0
+    if rotation~=0
         or gamma~=1 or saturation~=1 or (self.configurable.background_cleanup or 0)~=0
         or type(zoom)~="number" or zoom<=0 or zoom>4 then return nil,"display_mode" end
     local path=s:local_page(n);local sz=path and s:ensure_size(n)
     if not sz then return nil,"not_downloaded" end
+    if not ImageEnhance.spatial(s.display_enhancement) and sz.w*sz.h<1200*1600 then return nil,"display_mode" end
     local post,_,post_error=render_post_for(s,n)
     local post_plan
     if post_error then return nil,"source_transform" end
@@ -2293,6 +2298,9 @@ local function render_request_key(doc,n,rect,zoom,rotation,gamma,saturation)
 end
 
 function StreamDocument:renderPage(pageno, rect, zoom, rotation, gamma, saturation, hinting)
+    if not (rect and rect.scaled_rect) then
+        require("ui.enhancement_prefetch").adopt(self,pageno,self:getFullPageHash(pageno,zoom,rotation,gamma,saturation))
+    end
     local context=table.concat({pageno,zoom,rotation,gamma,saturation,tostring(self.render_color),tostring(rect)},"|")
     if self._prefetch_context~=context then require("ui.enhancement_prefetch").cancel(self)end
     self._prefetch_context=context

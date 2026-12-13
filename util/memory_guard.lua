@@ -216,8 +216,8 @@ function MemoryGuard:prediction_budget(tile_bytes)
         -- Desktop simulator has no /proc. Production Linux fails closed.
         return require("ffi").os=="OSX" and 16*MB or 0
     end
-    local spare=s.available-s.reserve-MemoryGuard.WORKER_BYTES-self:decode_budget(0,s)-3*tile_bytes
-    return math.floor(math.max(0,math.min(16*MB,spare/2)))
+    local spare=s.available-s.reserve-MemoryGuard.WORKER_BYTES-3*tile_bytes
+    return math.floor(math.max(0,math.min(16*MB,self:decode_budget(0,s),spare/2)))
 end
 function MemoryGuard:fork_allowed()
     local available, minimum = self:make_room_for_fork()

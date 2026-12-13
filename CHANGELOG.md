@@ -1,5 +1,21 @@
 # 更新记录
 
+## 1.6.12 — 2026-12-13
+
+### 中文
+
+- 翻到下一页时，如果后台已经在准备该页画面，会直接衔接结果，减少重复等待。
+- 黑白阅读时，部分大型渐进式 JPEG 漫画页占用更少内存，可在后台提前准备并减少翻页卡顿。
+- 关闭画面增强时，大型漫画页也会在后台提前准备下一页。
+- 网络短暂异常恢复后，会自动补齐后续预加载页。
+
+### English
+
+- Turning to the next page now reuses an in-progress background render instead of discarding it and starting over.
+- Large progressive JPEG comic pages use less memory during grayscale reading, allowing background preparation and fewer stalls on page turns.
+- Large comic pages also prepare the next page in the background when spatial display enhancement is turned off.
+- After recovering from a brief network error, background preloading now refills the full configured page window.
+
 ## 1.6.11 — 2026-11-29
 
 ### 中文

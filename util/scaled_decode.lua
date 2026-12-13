@@ -590,7 +590,7 @@ function ScaledDecode.decode_region(path, format, y, height, color, budget, disp
                 workspace = ScaledDecode.jpeg_workspace(width,full_h,sampling,colorspace,data)
                 -- Include the actual scaled crop: restarting a progressive
                 -- decoder for smaller strips rereads the full scan data.
-                if luma_state and not color and sampling == 0 and colorspace == 1
+                if luma_state and not color and (sampling == 0 or sampling == 1 or sampling == 2 or sampling == 4) and colorspace == 1
                         and (luma_state.source == data and luma_state.projected
                             or input_bytes + workspace + scaled_width * height > budget) then
                     local gray_work = ScaledDecode.jpeg_workspace(width,full_h,3,2)

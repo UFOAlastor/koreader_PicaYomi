@@ -42,6 +42,39 @@ function M.cancel(doc)
     if job.task then job.task.nonblocking=true;job.task:cancel()end
     if job.output then os.remove(job.output)end
 end
+function M.cancel_unless_matching(doc,page,dir)
+    local job=doc and doc._enhancement_job
+    if job and (not dir or dir>=0) and job.page==tonumber(page)
+        and job.observation and job.observation.state=='running'
+        and job.task and not job.task.done then
+        return false
+    end
+    M.cancel(doc)
+    return true
+end
+function M.adopt(doc,page,cache_key,max_wait_s)
+    local job=doc and doc._enhancement_job
+    if not job or job.page~=page or not cache_key or job.cache_key~=cache_key
+        or not job.observation or job.observation.state~='running'
+        or not job.task or job.task.done then
+        return false
+    end
+    local UI=require('ui/uimanager')
+    local socket=require('socket')
+    local deadline=clock()+(max_wait_s or 1.5)
+    job.adopting=true
+    while doc._enhancement_job==job and job.task and not job.task.done do
+        if job.task.poll then
+            UI:unschedule(job.task.poll)
+            job.task.poll()
+        end
+        if job.task.done or doc._enhancement_job~=job then break end
+        if clock()>=deadline then break end
+        socket.sleep(0.01)
+    end
+    job.adopting=nil
+    return require('document/doccache'):check(cache_key)~=nil
+end
 function M.cancelAll()
     for doc in pairs(documents)do M.cancel(doc)end
 end
@@ -85,7 +118,7 @@ function M.hint(doc,n,zoom,rotation,gamma,saturation,ready_event)
     M.cancel(doc)
     if not room(doc,bytes)then observe(doc,n,'cache_room');return end
     if retry_minimum then doc._prediction_refusal.retried=true;count(doc,'retried')end
-    local job={key=key,page=n,started=clock(),observation={page=n}}
+    local job={key=key,cache_key=spec.cache_key,page=n,started=clock(),observation={page=n}}
     doc._enhancement_job=job;documents[doc]=true;observe(doc,n,'waiting',job)
     local function valid()
         if doc._enhancement_job~=job then return false end
@@ -113,7 +146,7 @@ function M.hint(doc,n,zoom,rotation,gamma,saturation,ready_event)
             if spec.format=='webp' then
                 spec.minimum_budget=require('util.scaled_decode').webp_minimum(spec.input,spec.size,spec.color,spec.zoom)
             elseif spec.format=='jpeg' then
-                spec.minimum_budget=require('util.image_size').jpeg_prediction_minimum(spec.input,spec.size)
+                spec.minimum_budget=require('util.image_size').jpeg_prediction_minimum(spec.input,spec.size,spec.color)
             end
             if spec.minimum_budget and spec.budget<spec.minimum_budget then
                 error('speculation_budget:'..math.ceil(spec.minimum_budget),0)
@@ -124,7 +157,8 @@ function M.hint(doc,n,zoom,rotation,gamma,saturation,ready_event)
             -- The codec workspace has been released. The existing admission
             -- policy reserves three raster buffers plus foreground headroom;
             -- receiving a finished raster does not require its old codec grant.
-            if not room(doc,bytes) or guard:prediction_budget(bytes)<MIN_BUDGET then
+            local receive_ok=job.adopting and guard:decode_budget()>=bytes or guard:prediction_budget(bytes)>=MIN_BUDGET
+            if not room(doc,bytes) or not receive_ok then
                 observe(doc,n,'receive_memory',job);clean();return
             end
             assert(type(result)=='table' and result.bytes==bytes and result.stride==spec.width*(spec.color and 4 or 1),'invalid raster size')

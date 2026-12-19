@@ -31,6 +31,10 @@ function Message.describe(err, fallback, service)
         return _("域名解析失败，请检查网络连接和 DNS 后重试。")
     elseif has("network is unreachable", "network unreachable", "network is down", "not connected", "网络未连接") then
         return _("网络未连接，请连接网络后重试；已下载内容仍可使用。")
+    elseif has("tls 握手失败: closed", "tls 握手失败: connection reset by peer", "tls 握手失败: broken pipe") then
+        return _("安全连接握手中断，请稍后重试。")
+    elseif has("https请求失败: closed", "https 请求失败: closed", "https请求失败: connection reset by peer") then
+        return _("与服务器的连接中断，请稍后重试。")
     elseif has("tls", "ssl") then
         return _("安全连接建立失败，请检查网络或稍后重试。")
     elseif has("https 域名", "https 网站", "订阅地址无效", "无认证信息", "请输入 https") then

@@ -209,15 +209,16 @@ function MemoryGuard:make_room_for_fork()
     return s.available and s.available / MB or nil, s.worker / MB
 end
 -- Speculation never reclaims current-page cache or borrows its working budget.
+MemoryGuard.MAX_PREDICTION_BYTES=16*MB
 function MemoryGuard:prediction_budget(tile_bytes)
     if type(tile_bytes)~="number" or tile_bytes<=0 or tile_bytes>8*MB then return 0 end
     local s=self:snapshot()
     if not s.available then
         -- Desktop simulator has no /proc. Production Linux fails closed.
-        return require("ffi").os=="OSX" and 16*MB or 0
+        return require("ffi").os=="OSX" and MemoryGuard.MAX_PREDICTION_BYTES or 0
     end
     local spare=s.available-s.reserve-MemoryGuard.WORKER_BYTES-3*tile_bytes
-    return math.floor(math.max(0,math.min(16*MB,self:decode_budget(0,s),spare/2)))
+    return math.floor(math.max(0,math.min(MemoryGuard.MAX_PREDICTION_BYTES,self:decode_budget(0,s),spare/2)))
 end
 function MemoryGuard:fork_allowed()
     local available, minimum = self:make_room_for_fork()

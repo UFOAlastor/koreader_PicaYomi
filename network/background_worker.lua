@@ -53,6 +53,9 @@ function Worker.request(spec,pool)
     if pool and pool.requestOnce and spec.operation=='requestOnce' and (spec.method=='GET' or spec.method=='POST') then
         return http:_httpsOncePooled(pool,spec.method,spec.url,spec.headers,spec.body,spec.timeout)
     end
+    if spec.operation=="requestWithRetry" then
+        return http:requestWithRetry(spec.method,spec.url,spec.headers,spec.body,spec.timeout,true)
+    end
     return http[spec.operation](http, spec.method, spec.url, spec.headers, spec.body, spec.timeout)
 end
 

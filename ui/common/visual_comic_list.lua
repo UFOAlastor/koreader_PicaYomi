@@ -123,14 +123,17 @@ function ComicListItem:itemSourceId()
     return comic.source_id or self.source_id
 end
 
-function ComicListItem:readingHistory()
+function ComicListItem:readingAction()
     local list = self.list_ui
     local sid = self:itemSourceId()
     if not list or list.allow_continue == false or not self.on_select
         or not self.comic._id or type(sid) ~= "string" or sid == "" or sid == "unknown" or sid == "*" then return end
     local model = list.comic_model or ComicModel
     local ok, history = pcall(model.getHistoryItem, model, self.comic._id, sid)
-    if ok and type(history) == "table" then return history end
+    if not ok then return end
+    if type(history) == "table" then return "continue" end
+    local kind = self.comic.content_type or (self.source and self.source.content_type)
+    if kind ~= "novel" then return "start" end
 end
 
 function ComicListItem:coverWidget()
@@ -194,8 +197,8 @@ function ComicListItem:buildContent()
     local gap = Screen:scaleBySize(10)
     local text_w = self.width - self.cover_w - gap - padding * 2
     local title = comic.title or _("未知标题")
-    local resumable = self:readingHistory() ~= nil
-    self.resume_button = nil
+    local action = self:readingAction()
+    self.resume_button, self.start_button = nil, nil
     local author = comic.author_text or comic.author or _("未知作者")
     local categories = comic.categories_text
     if (not categories or categories == "") and type(comic.categories) == "table" then
@@ -317,29 +320,30 @@ function ComicListItem:buildContent()
     --- 文字列 (标题 / 第二行 / 统计行)
     -- 高度与宽度**无关** (每行都声明了固定高度, 超出部分省略号), 所以量一次即可。
     local function makeTextColumn(w)
-        local button_w = resumable and math.min(math.floor(w * 0.48), Screen:scaleBySize(112)) or 0
+        local button_w = action and math.min(math.floor(w * 0.48), Screen:scaleBySize(112)) or 0
         local title_widget = TextBoxWidget:new{
             text = title,
             face = Theme.face("list_title"),
             bold = true,
             bgcolor = self.background,
-            width = w - (resumable and button_w + Screen:scaleBySize(4) or 0),
+            width = w - (action and button_w + Screen:scaleBySize(4) or 0),
             height = Screen:scaleBySize(48),
             height_overflow_show_ellipsis = true,
         }
         local title_row = title_widget
-        if resumable then
-            self.resume_button = Button:new{
-                text = _("继续阅读"), width = button_w,
+        if action then
+            local button = Button:new{
+                text = action == "continue" and _("继续阅读") or _("开始阅读"), width = button_w,
                 height = Screen:scaleBySize(32), padding = 0,
                 text_font_size = 18,
                 background = self.background,
-                callback = function() self:onContinueReading() end,
+                callback = function() self:select(action) end,
                 hold_callback = function() end, -- 不把按钮长按传给历史条目的删除操作。
             }
+            if action == "continue" then self.resume_button = button else self.start_button = button end
             title_row = HorizontalGroup:new{
                 align = "top", title_widget,
-                HorizontalSpan:new{width = Screen:scaleBySize(4)}, self.resume_button,
+                HorizontalSpan:new{width = Screen:scaleBySize(4)}, button,
             }
         end
         return VerticalGroup:new{
@@ -403,9 +407,9 @@ function ComicListItem:buildContent()
     end
 end
 
-function ComicListItem:select(continue_reading)
+function ComicListItem:select(action)
     if self.list_ui and self.list_ui._closed then return true end
-    if continue_reading and not self:readingHistory() then
+    if action and action ~= self:readingAction() then
         self:buildContent(); self:refreshRow()
         return true
     end
@@ -413,8 +417,10 @@ function ComicListItem:select(continue_reading)
     -- before navigating so it cannot rebuild a hidden list or compete for RAM.
     if self.list_ui and self.list_ui.fetch_task then self.list_ui.fetch_task:cancel() end
     if self.on_select then
-        LoadingTask.withNotice(_("打开详情…"), self.on_select, self.comic, {
-            continue_reading = continue_reading == true,
+        local notice = action and _("正在打开阅读器…") or _("打开详情…")
+        LoadingTask.withNotice(notice, self.on_select, self.comic, {
+            continue_reading = action == "continue",
+            open_reading = action == "start",
             origin_list = self.list_ui,
             source_id = self:itemSourceId(),
             source = self.source and self.source.identifier == self:itemSourceId() and self.source or nil,
@@ -435,7 +441,7 @@ function ComicListItem:onTapSelect(_, ges)
 end
 
 function ComicListItem:onContinueReading()
-    return self:select(true)
+    return self:select("continue")
 end
 
 function ComicListItem:onHoldSelect()

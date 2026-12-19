@@ -43,9 +43,19 @@ end
 --- 读出全部历史 (所有源), 普通数组, 按时间倒序
 local function readAllHistory()
     local history = as_array(require("util.config"):get("history"))
-    table.sort(history, function(a, b)
-        return (tonumber(a and a.time) or 0) > (tonumber(b and b.time) or 0)
-    end)
+    -- Saved order breaks ties within the same second. Only repair unsorted
+    -- legacy data, preserving the order of records with equal timestamps.
+    for i = 2, #history do
+        if (tonumber(history[i].time) or 0) > (tonumber(history[i-1].time) or 0) then
+            local rank = {}
+            for index, item in ipairs(history) do rank[item] = index end
+            table.sort(history, function(a,b)
+                local ta,tb = tonumber(a.time) or 0, tonumber(b.time) or 0
+                return ta > tb or (ta == tb and rank[a] < rank[b])
+            end)
+            break
+        end
+    end
     return history
 end
 
@@ -100,28 +110,20 @@ function ComicModel:saveHistory(comic_id, title, episode, source_id, progress)
     end
 
     -- 查找是否已存在 (同源 + 同 id 才算同一条)
-    local exists = false
-    for _i, item in ipairs(history) do
+    local updated
+    for i, item in ipairs(history) do
         if item.id == comic_id and item.source == source_id then
-            apply(item)
-            exists = true
+            updated = table.remove(history, i)
             break
         end
     end
-
-    -- 添加新记录
-    if not exists then
-        local item = {
-            id = comic_id,
-            source = source_id,
-        }
-        apply(item)
-        table.insert(history, item)
+    updated = updated or { id = comic_id, source = source_id }
+    apply(updated)
+    local index = 1
+    while history[index] and (tonumber(history[index].time) or 0) > updated.time do
+        index = index + 1
     end
-
-    table.sort(history, function(a, b)
-        return (tonumber(a and a.time) or 0) > (tonumber(b and b.time) or 0)
-    end)
+    table.insert(history, index, updated)
 
     -- Reading progress is user data, never evicted as a cache or by list length.
     return require("util.config"):save("history", history)
@@ -247,16 +249,25 @@ function ComicModel:getHistoryItem(comic_id, source_id)
         return nil
     end
 
-    -- 走 getHistory 而不是直接读原始表: 顺带完成旧数据迁移
-    local history = self:getHistory(source_id)
-
-    for _i, item in ipairs(history) do
-        if item.id == comic_id then
-            return item
+    -- A card needs only its own latest record. Avoid copying and sorting
+    -- the whole library per row, retaining getHistory's legacy migration.
+    if source_id == nil then source_id = currentSourceId() end
+    local history = require("util.config"):get("history")
+    if type(history) ~= "table" then return nil end
+    local best
+    for _, item in ipairs(history) do
+        if item.source == nil and source_id and source_id ~= "*" then
+            for _, migrated in ipairs(self:getHistory(source_id)) do
+                if migrated.id == comic_id then return migrated end
+            end
+            return nil
+        end
+        if item.id == comic_id and (source_id == "*" or item.source == source_id)
+            and (not best or (tonumber(item.time) or 0) > (tonumber(best.time) or 0)) then
+            best = item
         end
     end
-
-    return nil
+    return best
 end
 
 --- 删除历史记录

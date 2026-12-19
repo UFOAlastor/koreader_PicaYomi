@@ -40,7 +40,8 @@ function Feedback.queue(session, page, kind, detail)
     -- connectivity check; background failures never displace the foreground.
     if session.scheduler and session.scheduler.current_page ~= page and not visible(session, page) then return end
     if session.feedback_task then UIManager:unschedule(session.feedback_task) end
-    session.feedback_task = function()
+    local function notify()
+        if session.feedback_task ~= notify then return end
         session.feedback_task = nil
         if not visible(session, page) then return end
         if kind ~= "display" and session.store:has_local(page) then return end
@@ -53,19 +54,21 @@ function Feedback.queue(session, page, kind, detail)
         end
         if kind == "connectivity" and not offline then return end
         local retrying = session.retry_pending and session.retry_pending[page] ~= nil
+        if kind == "download" and not offline and session.reconnecting and session:reconnecting(page) then return end
+        local cause = detail or (session.store.failed_reason and session.store.failed_reason[page])
+        local key = table.concat({tostring(page), kind, tostring(offline), tostring(retrying), tostring(cause)}, ":")
+        if session.feedback_key == key then return end
         local reason = kind == "display" and require("ui.common.error_message").describe(detail, _("图片暂时无法显示，请重试或关闭当前章节后重新打开。"))
             or (offline and _("网络未连接，本页尚未缓存。") or failure_reason(session, page))
         local suffix
         if retrying then
-            suffix = _("已安排自动重试；也可以恢复网络后点击重试。")
+            suffix = _("已安排自动重试。也可以点“重试”立即加载。")
         elseif kind == "connectivity" then
             suffix = _("需要网络才能继续加载，连接网络后可点击重试。")
         else
             suffix = kind == "download" and _("本次自动重试已停止。可以点击重试，或关闭提示继续翻页。")
                 or _("可以点击重试，或关闭提示继续翻页。")
         end
-        local key = tostring(page) .. ":" .. kind .. ":" .. tostring(offline) .. ":" .. tostring(retrying) .. ":" .. tostring(detail)
-        if session.feedback_key == key then return end
         Feedback.clear(session)
         session.feedback_key = key
         local dialog
@@ -74,6 +77,7 @@ function Feedback.queue(session, page, kind, detail)
             text = string.format(_("第 %d 页：%s\n\n%s"), page, reason, suffix),
             ok_text = _("重试"), cancel_text = _("关闭"),
             ok_callback = function()
+                if session.feedback_dialog ~= dialog then return end
                 session.feedback_dialog = nil
                 if not visible(session, page) then return end
                 session.feedback_key = nil
@@ -82,12 +86,15 @@ function Feedback.queue(session, page, kind, detail)
                 session:request_page(page)
                 session:refresh_failed_page(page)
             end,
-            cancel_callback = function() session.feedback_dialog = nil end,
+            cancel_callback = function()
+                if session.feedback_dialog == dialog then session.feedback_dialog = nil end
+            end,
         }
         session.feedback_dialog = dialog
         UIManager:show(dialog, "ui")
     end
-    UIManager:scheduleIn(0.1, session.feedback_task)
+    session.feedback_task = notify
+    UIManager:scheduleIn(0.1, notify)
 end
 
 return Feedback

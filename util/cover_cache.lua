@@ -116,6 +116,35 @@ local function now()
     return os.time()
 end
 
+-- A 429 on one image host should not trigger a burst of more thumbnails.
+-- Cached files, shared requests and foreground reading stay available.
+local limited_until = {}
+local function cover_host(url)
+    local _,host = require("network.http_conn").parseUrl(url)
+    return host and host:lower()
+end
+
+local function rate_limited(url)
+    if not next(limited_until) then return false end
+    local host = cover_host(url)
+    local deadline = limited_until[host]
+    if not deadline then return false end
+    if now() < deadline then return true end
+    limited_until[host] = nil
+    return false
+end
+
+-- Waiting channels, paused jobs and delayed retries can outlive a 429.
+local function start_cover(ch, job)
+    if not job then return end
+    if rate_limited(job.request.url) then
+        ch.jobs[job.request.page] = nil
+        pcall(job.finish, nil)
+        return
+    end
+    ch.transport:start(job.request)
+end
+
 --- 空闲多久之后才真的关掉通道 (秒)
 --
 -- 不能"一空闲就关": 列表是一张一张补封面的 —— 上一张完成、下一张还没入队的
@@ -203,7 +232,7 @@ activate_next=function()
         if next(ch.jobs)then
             channel=ch;ch.transport=new_transport(ch.source)
             local ids={};for id in pairs(ch.jobs)do ids[#ids+1]=id end;table.sort(ids)
-            for _,id in ipairs(ids)do ch.transport:start(ch.jobs[id].request)end
+            for _,id in ipairs(ids)do start_cover(ch, ch.jobs[id]) end
             kick(ch);return
         end
     end
@@ -231,7 +260,7 @@ function pump(ch)
     for _,job in pairs(ch.jobs) do
         if job.retry_at and now() >= job.retry_at then
             job.retry_at = nil
-            local started = pcall(ch.transport.start, ch.transport, job.request)
+            local started = pcall(start_cover, ch, job)
             if not started then release_channel(ch); return end
         end
     end
@@ -260,14 +289,25 @@ function pump(ch)
             if item.ok then
                 ch.jobs[item.page] = nil
                 pcall(job.finish, item.path)
+            elseif item.err == "HTTP 429" then
+                local host = cover_host(job.request.url)
+                if host then
+                    local t = now()
+                    for name,deadline in pairs(limited_until) do
+                        if deadline <= t then limited_until[name] = nil end
+                    end
+                    limited_until[host] = t + 30
+                end
+                ch.jobs[item.page] = nil
+                logger.warn("Picayomi CoverCache: HTTP 429")
+                pcall(job.finish, nil)
             elseif item.retryable == true and (item.code == "network" or item.code == "timeout")
                     and not job.retried then
                 job.retried = true
                 job.retry_at = now() + 0.75
             else
                 ch.jobs[item.page] = nil
-                logger.warn("Picayomi CoverCache: 封面下载失败 " ..
-                    tostring(job.title) .. ": " .. tostring(item.err))
+                logger.warn("Picayomi CoverCache: 封面下载失败: " .. tostring(item.err))
                 pcall(job.finish, nil)
             end
         end
@@ -327,7 +367,7 @@ function CoverCache.pause(nonblocking)
         for id in pairs(ch.jobs) do ids[#ids+1]=id end
         table.sort(ids)
         for _,id in ipairs(ids) do
-            if not ch.jobs[id].retry_at then ch.transport:start(ch.jobs[id].request) end
+            if ch.jobs[id] and not ch.jobs[id].retry_at then start_cover(ch, ch.jobs[id]) end
         end
         kick(ch)
     end
@@ -336,6 +376,7 @@ end
 -- Plugin exit abandons subscribers, not cached files. Do not wake closed pages.
 function CoverCache.shutdown()
     local ch=channel
+    limited_until={}
     channel=nil;inflight={};pauses={}
     for _,pending in ipairs(waiting)do pending.jobs={}end
     waiting={}
@@ -392,6 +433,11 @@ function CoverCache.ensure(source, source_id, comic, on_done)
         return unsubscribe(base,on_done,pending)
     end
 
+    if rate_limited(comic.thumb) then
+        if on_done then on_done(nil) end
+        return
+    end
+
     local entry={ callbacks = on_done and { on_done } or {} }
     inflight[base] = entry
 
@@ -402,7 +448,6 @@ function CoverCache.ensure(source, source_id, comic, on_done)
     inflight[base].id=id
 
     ch.jobs[id] = {
-        title = comic.title,
         request = {page=id,url=comic.thumb,dest=base..".jpg"},
         -- finish 是唯一会清 inflight[base] 的地方, 所以它必须在**每一条**路径上
         -- 被调用一次 (成功 / 失败 / 通道异常)。

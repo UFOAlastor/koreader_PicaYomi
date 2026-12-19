@@ -99,6 +99,7 @@ function Scheduler:set_transport(transport)
         pcall(function() self.transport:cancel_all() end)
     end
     self.transport = transport
+    self.remaining = nil
     self.inflight = {}
 end
 
@@ -342,6 +343,7 @@ end
 --        (功能不会丢, 顶多多等一次回收)。
 function Scheduler:cancel_all(nonblocking)
     self.cancelled = true
+    self.remaining = nil
     self.queue = {}
     self.inflight = {}
     if self.transport then
@@ -473,12 +475,17 @@ function Scheduler:step(budget_ms, block)
     local did_work = false
 
     -- 1) 收割 (有界)
-    local res = self.transport:poll(budget_ms, block) or {}
-    local done = res.done or {}
-    local harvested = 0
-    for _i, item in ipairs(done) do
-        if harvested >= self.policy.max_harvest_per_step then break end
-        harvested = harvested + 1
+    -- A worker exit can settle several pages at once. Drain the whole batch
+    -- before polling or preempting a slot whose result has already arrived.
+    local done = self.remaining or (self.transport:poll(budget_ms, block) or {}).done or {}
+    self.remaining = nil
+    for i, item in ipairs(done) do
+        if self.cancelled then return did_work, false end
+        if i > self.policy.max_harvest_per_step then
+            self.remaining = {}
+            for j = i, #done do self.remaining[#self.remaining + 1] = done[j] end
+            return did_work, true
+        end
         self:_complete(item)
         did_work = true
     end
@@ -488,7 +495,11 @@ function Scheduler:step(budget_ms, block)
     -- 2) 发起 (有界)
     if not self.cancelled then
         for _i = 1, self.policy.max_start_per_step do
-            if self:inflight_count() >= self.policy.concurrency then break end
+            local active = self:inflight_count()
+            if active >= self.policy.concurrency then break end
+            -- Leave a slot for the foreground until a successful transfer.
+            if active > 0 and self.store.consecutive_failures > 0
+                and self.queue[1] and self.queue[1].priority == Scheduler.P_HINT then break end
             local entry = table.remove(self.queue, 1)
             if not entry then break end
             self:_start(entry)

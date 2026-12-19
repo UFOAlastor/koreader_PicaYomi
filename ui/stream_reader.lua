@@ -95,6 +95,7 @@ end
 -- 已经是这张图了, 再发一次 PageUpdate 只会白刷一屏。
 local function render_key(session, n)
     local key = session.store:render_key(n)
+    if session.reconnecting and session:reconnecting(n) then key=key.."|reconnecting" end
     local epoch = session.memory_epoch and session.memory_epoch[n]
     return epoch and epoch > 0 and (key .. "|memory:" .. epoch) or key
 end
@@ -656,6 +657,7 @@ end
 --
 -- @return "ready" 已在本地的有效图片 / "loading" 下载已排队 / "failed" 刚失败过 / "idle" 还没下
 function StreamSession:page_state(n)
+    if self:reconnecting(n) then return "reconnecting" end
     return self.store:state(n)
 end
 
@@ -734,12 +736,9 @@ function StreamSession:refresh_failed_page(n)
     UIManager:scheduleIn(0.1, self.failure_refresh)
 end
 
---- 失败页自动重试的等待时间 (秒)
---
--- 必须**大于**调度器的 cooldown (15 秒), 否则定时器到点时 request 仍被冷却挡掉,
--- 而这里不会再排第二次 —— 那一页就永远停在失败状态了。用 17 秒留出
--- os.time 的整秒粒度余量。
+-- 普通失败等过 15 秒冷却。只有当前页的明确传输中断才提前重试。
 StreamSession.RETRY_DELAY = 17
+local disconnect_delays = {1, 3}
 
 --- 同一页最多自动重试几次 (之后只保留"翻页重试"这条人工路径)
 --
@@ -747,53 +746,49 @@ StreamSession.RETRY_DELAY = 17
 -- 反复 preventStandby 让设备睡不着。3 次足够扛过地铁/电梯这种短时断网。
 StreamSession.RETRY_MAX = 3
 
---- 给失败页排一次"到冷却结束再试"的定时器
---
--- **为什么需要**: 失败页有 15 秒冷却, 而唯一会重新请求它的路径是"用户翻页"
--- (ui/reader.lua 的 ensurePagesCached 清冷却 + request_page)。用户停在原地时,
--- 没有任何东西会再试一次 —— 真机日志 (2026-10-17 13:42:58~13:44:34) 里第 1 页
--- 下载失败后一直显示"加载中…", 直到用户翻走再翻回来才落盘, 中间空了 96 秒。
---
--- 三条边界:
---   * 只重试**用户正看着的那一页** (current_page): 翻走了就不该再为旧页占带宽;
---   * 次数有上限 (RETRY_MAX), 见上;
---   * 冷却由调度器自己判 (request 会挡), 这里只负责"到期后再问一次" ——
---     不 clear_failure, 否则等于绕过了那条挡住绘制链重试风暴的闸。
-function StreamSession:_schedule_retry(n)
-    if self.cancelled then return end
-    if self.store.non_retryable and self.store.non_retryable[n] then return end
-    n = tonumber(n)
-    if not n or n ~= self.scheduler.current_page then return end
+-- Painting a placeholder and handling the failure must agree, including
+-- when the next attempt has already left the timer queue.
+function StreamSession:reconnecting(n)
+    local reason = self.store.failed_reason and self.store.failed_reason[n]
+    return reason and self.retry_attempts and disconnect_delays[self.retry_attempts[n]]
+        and ((self.retry_pending and self.retry_pending[n]) or (self.store.loading and self.store.loading[n]))
+        and require("network.http_conn").isTransientDisconnect(reason)
+end
 
+-- 只有本次失败的定时器可以提前解锁。绘制、预取和过期回调仍受冷却限制。
+function StreamSession:_schedule_retry(n)
+    n = tonumber(n)
+    if self.cancelled or self.suspended or not n or n ~= self.scheduler.current_page then return end
+    if self.store.non_retryable and self.store.non_retryable[n] then return end
     self.retry_pending = self.retry_pending or {}
     if self.retry_pending[n] then return end
-    self.retry_attempts[n] = (self.retry_attempts[n] or 0) + 1
-    if self.retry_attempts[n] > StreamSession.RETRY_MAX then return end
-
-    self.retry_pending[n] = function()
+    local attempt = (self.retry_attempts[n] or 0) + 1
+    if attempt > StreamSession.RETRY_MAX then return end
+    self.retry_attempts[n] = attempt
+    local reason = self.store.failed_reason and self.store.failed_reason[n]
+    local fast = reason and require("network.http_conn").isTransientDisconnect(reason)
+        and disconnect_delays[attempt]
+    local delay = fast or StreamSession.RETRY_DELAY
+    local function retry()
+        if self.retry_pending[n] ~= retry then return end
         self.retry_pending[n] = nil
-        if self.cancelled then return end
-        -- 定时器触发时再判一次: 这 17 秒里用户可能已经翻走 / 已经换章
-        -- 这是定时任务, 任务队列不兜异常; 抛出来 = 阅读中途整个 KOReader 退出,
-        -- 而这里要做的只是"再试一次", 失败了最多是这一页还没加载出来。
+        if self.cancelled or self.suspended then return end
         local ok, err = pcall(function()
-            if self.scheduler.current_page ~= n then return end
-            if self.store:has_local(n) then return end
+            if self.scheduler.current_page ~= n or self.store:has_local(n) then return end
+            if fast and self.store.failed_reason[n] == reason then
+                self.store.failed_at[n] = nil
+            end
             self:request_page(n)
         end)
         if not ok then
             logger.warn("Picayomi Stream: 失败页自动重试出错 (p" .. tostring(n) .. "): " .. tostring(err))
         end
     end
-    UIManager:scheduleIn(StreamSession.RETRY_DELAY, self.retry_pending[n])
-    return true
+    self.retry_pending[n] = retry
+    UIManager:scheduleIn(delay, retry)
+    return true, delay
 end
 
---- 第 n 页是否处在失败冷却期
---
--- 冷却结束只放开"允许再发一次网络请求"; failed_reason 会保留到真正下载成功,
--- 这样占位页能一直显示"本页加载失败，翻页重试", 而不是过 15 秒又变回"加载中…"
--- 却没有任何东西在加载。
 function StreamSession:in_failure_cooldown(n)
     return self.store:in_cooldown(n, os.time(), self.scheduler.policy.cooldown)
 end
@@ -831,12 +826,22 @@ function StreamSession:set_suspended(asleep)
     if self.cancelled or self.suspended==asleep then return end
     self.suspended=asleep
     if asleep then
+        local current=self.scheduler.current_page
+        for page,task in pairs(self.retry_pending or {}) do
+            UIManager:unschedule(task)
+            if page==current then self._sleep_retry=page end
+            self.retry_attempts[page]=math.max(0,(self.retry_attempts[page] or 0)-1)
+        end
+        self.retry_pending={}
         local wait=self.memory_wait
         self:cancel_memory_wait();self._sleep_memory_wait=wait
         self:_cancel_prefetch_timer()
         if self.failure_refresh then UIManager:unschedule(self.failure_refresh);self.failure_refresh=nil end
         require("ui.reader_feedback").clear(self)
     else
+        local page=self._sleep_retry
+        self._sleep_retry=nil
+        if page and self.store.failed_reason and self.store.failed_reason[page] then self:_schedule_retry(page) end
         local wait=self._sleep_memory_wait;self._sleep_memory_wait=nil
         if wait and wait.page==self.scheduler.current_page then
             self:wait_for_memory(wait.page,wait.can_retry,wait.required)
@@ -1282,6 +1287,8 @@ local function placeholder_page(state, info)
         text = too_large_text(info)
     elseif state == "processing_failed" then
         text = info or _("图片处理失败，请更新漫画源后重试")
+    elseif state == "reconnecting" then
+        text = _("连接中断，正在重试…")
     elseif state == "failed" then
         text = _("本页加载失败，翻页重试")
     else

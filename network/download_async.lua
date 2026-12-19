@@ -94,6 +94,9 @@ end
 local function disconnected(self, job, err)
     if not job.reconnected and job.written == 0 and (not job.sock or job.reused)
         and Pool.isTransientDisconnect(err) then
+        -- A closed idle socket can be replaced immediately. A new handshake
+        -- that just failed gets a short pause without blocking the other job.
+        if not job.sock then job.reconnect_at = self.wall_time() + 0.5 end
         if job.sock then self.pool:release(job.key, job.sock, false) end
         job.sock, job.parser = nil, nil
         job.reconnected = true
@@ -186,6 +189,8 @@ end
 -- 推到下一轮只是白等一个调度周期。
 local function advance(self, job)
     if job.state == "connect" then
+        if job.reconnect_at and self.wall_time() < job.reconnect_at then return end
+        job.reconnect_at = nil
         local sock, key, reused, err = self.pool:acquire(job.url)
         if not sock then return disconnected(self, job, err) end
         job.sock, job.key, job.reused = sock, key, reused
@@ -195,7 +200,7 @@ local function advance(self, job)
         sock:settimeout(0)
         local req, rerr = build_request(job.url, job.headers)
         if not req then return abort(self, job, rerr) end
-        job.req, job.off = req, 1
+        job.req, job.off, job.wait_write = req, 1, false
         job.parser = Parser.new(function(chunk)
             job.written = job.written + #chunk
             local ok, werr = job.fh:write(chunk)
@@ -207,12 +212,16 @@ local function advance(self, job)
     end
 
     if job.state == "send" then
-        local n, err = job.sock:send(job.req, job.off)
+        local n, err, last = job.sock:send(job.req, job.off)
+        job.wait_read = false
         if n then
             job.off = n + 1
             if job.off > #job.req then job.state = "read" end
-        elseif err == "wantwrite" or err == "timeout" then
-            return                      -- 下一轮再试
+        elseif err == "wantwrite" or err == "wantread" or err == "timeout" then
+            -- LuaSocket returns the absolute last byte even on partial writes.
+            if last and last >= job.off then job.off = last + 1 end
+            if job.off > #job.req then job.state = "read"
+            else job.wait_read = err == "wantread"; return end
         else
             return disconnected(self, job, "发送请求失败: " .. tostring(err))
         end
@@ -228,7 +237,8 @@ local function advance(self, job)
                 if done then return complete(self, job) end
             end
             if not chunk then
-                if err == "wantread" or err == "timeout" then
+                if err == "wantread" or err == "wantwrite" or err == "timeout" then
+                    job.wait_write = err == "wantwrite"
                     return                  -- 让出, 去推进别的任务
                 elseif err == "closed" then
                     if job.parser.state == "status" then
@@ -257,7 +267,7 @@ function Async:add(job)
         return true
     end
     job.t0 = self.wall_time()
-    job.reconnected = nil
+    job.reconnected, job.reconnect_at = nil, nil
     job.state = "connect"
     self.jobs[#self.jobs + 1] = job
     return true
@@ -286,6 +296,8 @@ function Async:step()
                 size = job.size,
                 err = job.err,
                 transient = job.transient,
+                retryable = job.transient,
+                code = job.transient ~= nil and "network" or nil,
                 elapsed = self.wall_time() - (job.t0 or 0),
                 -- 后处理在 worker 侧做 (见 reader_worker.async_loop): 描述符与
                 -- 图片地址一起带出去, 免得 worker 再去翻原任务表。
@@ -305,7 +317,7 @@ function Async:wait()
     local rsocks, wsocks = {}, {}
     for _i, job in ipairs(self.jobs) do
         if job.sock then
-            if job.state == "send" then
+            if (job.state == "send" and not job.wait_read) or (job.state == "read" and job.wait_write) then
                 wsocks[#wsocks + 1] = job.sock
             else
                 rsocks[#rsocks + 1] = job.sock

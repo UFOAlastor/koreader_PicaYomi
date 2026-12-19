@@ -579,7 +579,7 @@ function Downloads:showDeleteMenu()
         processor = function(item) return item end,
         -- 点一部 -> 确认框 (不直接删)
         on_select = function(comic, navigation)
-            if navigation and navigation.continue_reading then
+            if navigation and (navigation.continue_reading or navigation.open_reading) then
                 self:openComic(comic, navigation)
             else
                 self:pickForDelete(comic)

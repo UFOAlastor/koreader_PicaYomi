@@ -173,10 +173,10 @@ HttpClient.isTlsError = is_tls_error
 -- 注意: KOReader 的 Lua 是单线程的, 这里每多等一轮超时,
 -- 界面就多冻结同样长的时间, 因此非 TLS 失败也只重试一次。
 -- @return: response 表 或 nil, err
-function HttpClient:requestWithRetry(method, url, headers, body, timeout)
+function HttpClient:requestWithRetry(method, url, headers, body, timeout, background)
     local Async = require("network.async_task")
     if Async.active() then
-        return Async.await(function() return self:requestWithRetry(method, url, headers, body, timeout) end,
+        return Async.await(function() return self:requestWithRetry(method, url, headers, body, timeout, true) end,
             { kind = "http", operation = "requestWithRetry", method = method, url = url,
                 headers = headers, body = body, timeout = timeout })
     end
@@ -205,7 +205,19 @@ function HttpClient:requestWithRetry(method, url, headers, body, timeout)
                 logger.warn("Picayomi HttpClient: HTTPS 请求失败(" ..
                     Redact.text(last_reason) .. ")，第 " ..
                     (attempt + 1) .. "/" .. attempts .. " 次重试")
-                socket.sleep(0.3 * attempt)
+                local delay = 0.3
+                -- Only space out the existing retry in a child, never block
+                -- the UI longer or add attempts to a write request.
+                if background and method == "GET" then
+                    local detail = last_reason:match("^HTTPS请求失败: (.+)$")
+                    if detail == "Network is unreachable" or detail == "temporary failure in name resolution" then
+                        delay = 2
+                    elseif detail == "closed" or detail == "Connection reset by peer" then
+                        delay = 1
+                    end
+                    delay = math.min(delay, timeout or 10)
+                end
+                socket.sleep(delay)
             end
         end
 

@@ -207,6 +207,7 @@ end
 local function wakeTransportError(reason)
     local detail=tostring(reason):match("HTTPS 获取失败: ([^\n]+)$")
     return detail=="temporary failure in name resolution" or detail=="Network is unreachable"
+        or detail=="closed" or detail=="Connection reset by peer"
 end
 
 local function refreshDue(m,recovering,network)
@@ -244,7 +245,11 @@ end
 
 function U.schedule(network_restored)
     if U.stopping then return end
-    if network_restored then U.recovery_until=clock()+10 end
+    if network_restored then
+        U.recovery_until=clock()+10
+        -- Home can queue an idle check before the Wi-Fi restored event.
+        if U.start then UI:unschedule(U.start);U.start=nil end
+    end
     local m=manager()
     if U.start or U.prompt or U.downloading or U.task and not U.task.done then return end
     if m.state_conflict and not U.error then return end
@@ -255,6 +260,7 @@ function U.schedule(network_restored)
     if not notices and not due(m) then return end
     local generation=U.generation
     local function start()
+        if U.start~=start then return end
         U.start=nil
         if generation~=U.generation or not shownHome() then return end
         local current=manager()
@@ -296,6 +302,6 @@ function U.schedule(network_restored)
             end,
         })
     end
-    U.start=start;UI:scheduleIn(.5,start)
+    U.start=start;UI:scheduleIn(network_restored and not notices and 5 or .5,start)
 end
 return U

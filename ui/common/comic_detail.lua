@@ -248,8 +248,12 @@ function ComicDetail:init()
     if self:isNovel() then self.comic.content_type="novel" end
     -- 本地收藏 (未登录兜底): 状态在本地就有, 先填上 —— 否则按钮会先显示"收藏",
     -- 再等 syncFromSource 去问源 (未登录问源只会拿到 401)
-    self:restoreDetailCache()
-    self:seedLocalFavoriteState()
+    -- A list shortcut needs only the chapter directory until the first back.
+    self._defer_detail = self._quick_entry and self.navigation.origin_list ~= nil and not self:isNovel()
+    if not self._defer_detail then
+        self:restoreDetailCache()
+        self:seedLocalFavoriteState()
+    end
     self.dimen = Geom:new{ x = 0, y = 0, w = self.width, h = self.height }
     -- 滑动: 左滑 = 下一屏 (章节列表), 右滑 = 上一屏; 已在第一屏时右滑 = 返回。
     -- 规则与漫画列表页完全一致 (见 ui/common/visual_comic_list.lua 的 onSwipe) ——
@@ -276,8 +280,10 @@ function ComicDetail:init()
         self:setEpisodesData(self.episodes_data)
     end
     -- 收藏按钮文案按当前状态定 (入口可能写死, 这里统一按状态覆盖)
-    self:syncFavoriteLabel()
-    self:buildContent()
+    if not self._defer_detail then
+        self:syncFavoriteLabel()
+        self:buildContent()
+    end
 
     if Input and Input.group then
         self.key_events = {
@@ -453,10 +459,17 @@ function ComicDetail:loadDetails(opts)
 end
 
 -- 列表快捷入口先保留真实详情页作为返回目标, 只消费一次续读意图。
-function ComicDetail:revealQuickEntry(skip_load)
+function ComicDetail:revealQuickEntry(skip_load, will_refresh)
     if not self._quick_entry then return end
     self._quick_entry=nil;self.auto_continue=nil;self.covers_fullscreen=true
     if not self._closed then
+        if self._defer_detail then
+            self._defer_detail=nil
+            self:restoreDetailCache()
+            self:seedLocalFavoriteState()
+            self:syncFavoriteLabel()
+            if not will_refresh then self:buildContent() end
+        end
         UIManager:setDirty(self,"ui")
         if not skip_load then self:loadDetailsAfterReading() end
     end
@@ -1256,6 +1269,7 @@ end
 -- 都会把章节列表莫名跳回第一屏。
 -- @param opts.reset_screen true = 显式回到第 1 屏 (换了一本漫画时用)
 function ComicDetail:refresh(opts)
+    if self._defer_detail then return end
     -- 注意不能写成 "(opts and opts.reset_screen) and nil or self.screen_index":
     -- Lua 里 "true and nil or x" 恒等于 x (nil 被 or 吃掉), reset 永远不生效。
     local keep = self.screen_index
@@ -1406,7 +1420,7 @@ end
 --   2) 阅读器就绪后再兜一次 (ui/reader.lua:attachReaderHooks) —— 万一哪天 KOReader
 --      换了恢复机制, 也仍然落在第 1 页, 并会在日志里留下警告。
 function ComicDetail:startReadingFromBeginning()
-    if not self.offline and not require("ui.common.source_access").check(self.source) then return end
+    if not self.offline and not require("ui.common.source_access").check(self.source) then self:revealQuickEntry(true);return end
     local episode = self:findFirstEpisode()
     if not episode then
         self:revealQuickEntry()
@@ -1425,7 +1439,7 @@ end
 --        按 KOReader 记住的进度恢复。
 function ComicDetail:openReader(episode, opts)
     self.auto_continue = nil
-    if not self.offline and not require("ui.common.source_access").check(self.source) then return end
+    if not self.offline and not require("ui.common.source_access").check(self.source) then self:revealQuickEntry(true);return end
     if self.source and self.source.content_type=="novel" then
         return require("novel.open").open(self,episode,opts)
     end
@@ -1433,13 +1447,17 @@ function ComicDetail:openReader(episode, opts)
     self:cancelChapterLoad()
     if self._detail_task then self._detail_task:cancel() end
     local episodes = self.episodes_data and self.episodes_data.episodes or { episode }
-    self.comic_model:saveHistory(self.comic._id, self.comic.title, episode.order, self.source_id,
-        { episode_title = episode.title, thumb = self.comic.thumb })
+    -- The real reader records page progress. A cancelled first open must
+    -- leave the unread list action intact.
+    if not (self._defer_detail and self.navigation.open_reading) then
+        self.comic_model:saveHistory(self.comic._id, self.comic.title, episode.order, self.source_id,
+            { episode_title = episode.title, thumb = self.comic.thumb })
+    end
     local outer_return = self.on_return_from_reader or self.on_back
     local self_ = self
     local function return_callback()
         self_.opening_reader=false
-        self_:revealQuickEntry()
+        self_:revealQuickEntry(false,true)
         self_.resume_episode_order=nil -- Prefer the progress saved during this read.
         -- 读完一话回来: 页脚必须**重算一次**。
         --
@@ -1494,7 +1512,7 @@ end
 
 function ComicDetail:loadChapters(page,force,opts)
     if self._closed or self.opening_reader then return end
-    if not self.offline and not require("ui.common.source_access").check(self.source) then return end
+    if not self.offline and not require("ui.common.source_access").check(self.source) then self:revealQuickEntry(true);return end
     if self.loading_chapters then
         -- A manual tap may join an automatic stale-cache check already in flight.
         if force and not self._chapter_refresh_manual then

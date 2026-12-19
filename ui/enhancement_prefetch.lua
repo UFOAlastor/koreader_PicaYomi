@@ -133,8 +133,14 @@ function M.hint(doc,n,zoom,rotation,gamma,saturation,ready_event)
     job.task=Async.run(function()
             Async.wait(.12)
             if not valid()then clean();return end
+            if spec.format=='webp' then
+                spec.minimum_budget=require('util.scaled_decode').webp_minimum(spec.input,spec.size,spec.color,spec.zoom)
+            elseif spec.format=='jpeg' then
+                spec.minimum_budget=require('util.image_size').jpeg_prediction_minimum(spec.input,spec.size,spec.color)
+            end
             spec.budget=guard:prediction_budget(bytes)
-            if spec.budget<(retry_minimum or MIN_BUDGET) then
+            local required=math.max(retry_minimum or MIN_BUDGET,spec.minimum_budget or 0)
+            if spec.budget<required and required<=guard.MAX_PREDICTION_BYTES then
                 local released=require('network.transport_worker').reclaim_idle('read',true)
                 if released>0 then
                     Async.wait(.08)
@@ -143,11 +149,6 @@ function M.hint(doc,n,zoom,rotation,gamma,saturation,ready_event)
                 end
             end
             if spec.budget<(retry_minimum or MIN_BUDGET) or not room(doc,bytes)then observe(doc,n,'memory',job);clean();return end
-            if spec.format=='webp' then
-                spec.minimum_budget=require('util.scaled_decode').webp_minimum(spec.input,spec.size,spec.color,spec.zoom)
-            elseif spec.format=='jpeg' then
-                spec.minimum_budget=require('util.image_size').jpeg_prediction_minimum(spec.input,spec.size,spec.color)
-            end
             if spec.minimum_budget and spec.budget<spec.minimum_budget then
                 error('speculation_budget:'..math.ceil(spec.minimum_budget),0)
             end
@@ -158,6 +159,14 @@ function M.hint(doc,n,zoom,rotation,gamma,saturation,ready_event)
             -- policy reserves three raster buffers plus foreground headroom;
             -- receiving a finished raster does not require its old codec grant.
             local receive_ok=job.adopting and guard:decode_budget()>=bytes or guard:prediction_budget(bytes)>=MIN_BUDGET
+            -- Reaping the worker can lag behind its final message. Keep the
+            -- raster on disk for one tick, without blocking foreground adoption.
+            if not receive_ok and not job.adopting and room(doc,bytes) then
+                observe(doc,n,'receiving',job)
+                Async.wait(.08)
+                if not valid() then clean();return end
+                receive_ok=guard:prediction_budget(bytes)>=MIN_BUDGET
+            end
             if not room(doc,bytes) or not receive_ok then
                 observe(doc,n,'receive_memory',job);clean();return
             end

@@ -47,6 +47,7 @@ end
 
 --- 当前源名称 (用于界面标题)
 function Login:getSourceName()
+    if self.target then return self.target.name or self.target.identifier end
     local ok, SourceRegistry = pcall(require, "source.registry")
     if ok and SourceRegistry then
         local s = SourceRegistry:getCurrent()
@@ -57,7 +58,10 @@ end
 
 function Login:showLoginForm()
     -- 部分源 (如 旧源) 使用 Cookie 登录而非账号密码
-    if self.auth_api.getLoginMethod and self.auth_api:getLoginMethod() == "cookie" then
+    local method
+    if self.target then method=self.target.login_method
+    elseif self.auth_api.getLoginMethod then method=self.auth_api:getLoginMethod() end
+    if method=="cookie" then
         return self:showCookieLoginForm()
     end
 
@@ -79,6 +83,7 @@ function Login:showLoginForm()
 
     -- 捕获self变量
     local this = self
+    local submitted
 
     -- 创建登录对话框
     self.login_dialog = MultiInputDialog:new{
@@ -94,7 +99,7 @@ function Login:showLoginForm()
                     is_enter_default = true,
                     callback = function()
                         -- 确保login_dialog存在
-                        if not this.login_dialog then
+                        if not this.login_dialog or this.login_dialog~=submitted or not WidgetSweep.isInStack(submitted) then
                             return
                         end
 
@@ -136,6 +141,7 @@ function Login:showLoginForm()
     }
 
     -- 显示对话框
+    submitted=self.login_dialog
     UIManager:show(self.login_dialog, "ui")
 end
 
@@ -144,6 +150,7 @@ function Login:showCookieLoginForm()
     local this = self
     local source_name = self:getSourceName()
 
+    local submitted
     self.login_dialog = InputDialog:new{
         is_picayomi_page = true, -- 同 showLoginForm: 它是本次会话的第一层插件控件
         title = T(_("%1 Cookie 登录"), source_name),
@@ -156,7 +163,7 @@ function Login:showCookieLoginForm()
                     text = _("登录"),
                     is_enter_default = true,
                     callback = function()
-                        if not this.login_dialog then return end
+                        if not this.login_dialog or this.login_dialog~=submitted or not WidgetSweep.isInStack(submitted) then return end
                         local value = this.login_dialog:getInputText()
                         if not value or value:match("^%s*$") then
                             UIManager:show(InfoMessage:new{
@@ -182,7 +189,38 @@ function Login:showCookieLoginForm()
             },
         },
     }
+    submitted=self.login_dialog
     UIManager:show(self.login_dialog, "ui")
+end
+
+-- A foreground login may belong to a result from another source. Bind the
+-- form and its continuation to that exact instance without switching Home.
+function Login.forSource(source,valid,resume)
+    local form=Login:new{}
+    form.target=source
+    function form:active()
+        return valid() and require("source.registry"):get(source.identifier)==source
+    end
+    function form:login(email,password)
+        if not self:active() then return end
+        local notice=require("ui/widget/infomessage"):new{text=_("登录中…（轻触取消）")}
+        UIManager:show(notice,"ui")
+        UIManager:forceRePaint()
+        LoadingTask.background(notice,function()
+            local ok,reason,err=source:login(email,password)
+            LoadingTask.close(notice)
+            if not self:active() then return end
+            if ok then
+                require("ui.home").refreshShownAccountState()
+                resume()
+            else
+                self:showLoginForm()
+                UIManager:show(InfoMessage:new{text=require("ui.common.error_message").describe(err or reason,_("登录失败，请重试"))},"ui")
+            end
+        end,{timeout=45,is_cancelled=function()return not self:active()end})
+    end
+    if form:active() then form:showLoginForm() end
+    return form
 end
 
 function Login:login(email, password)

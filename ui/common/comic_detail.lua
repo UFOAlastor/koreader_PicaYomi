@@ -742,6 +742,14 @@ function ComicDetail:buildContent(keep_screen, after_reading)
 
     -- 屏游标由我们自己掌控 (与 ListView 内部算法保持一致)
     self.per_screen = math.max(1, math.floor(list_h / ROW_H))
+    -- If only a few rows fit at high zoom, keep the first chapter reachable
+    -- without sending metadata actions to the end of a long directory.
+    if self._chapter_specs and #self._chapter_specs>0 and self.per_screen<6 and not self._chapter_error then
+        local first=#self.row_specs-#self._chapter_specs+1
+        if first>self.per_screen then
+            table.insert(self.row_specs,self.per_screen,table.remove(self.row_specs,first))
+        end
+    end
     local total_screens = math.max(1, math.ceil(#(self.row_specs or {}) / self.per_screen))
     local want = tonumber(keep_screen) or 1
     self.screen_index = math.max(1, math.min(want, total_screens))
@@ -1145,14 +1153,24 @@ function ComicDetail:buildRowSpecs(reuse_chapters)
     end
     -- 作者: 点击按作者名搜索 (头部那行只是展示, 这里是可点入口)
     local author = self.comic.author_text
-    if author and author ~= "" and author ~= _("未知作者") then
-        add(T(_("作者：%1"), author), function() self:searchByKeyword(author) end)
+    local author_label=author and author~="" and author~=_("未知作者") and T(_("作者：%1"),author)
+    local function find_author() self:searchByKeyword(author) end
+    local more={}
+    if self.comic.chineseTeam and self.comic.chineseTeam~="" then
+        more[#more+1]=T(_("汉化组：%1"),self.comic.chineseTeam)
     end
-    if self.comic.chineseTeam and self.comic.chineseTeam ~= "" then
-        add(T(_("汉化组：%1"), self.comic.chineseTeam))
+    if self.comic.update_time and self.comic.update_time~="" then
+        more[#more+1]=T(_("更新时间：%1"),self.comic.update_time)
     end
-    if self.comic.update_time and self.comic.update_time ~= "" then
-        add(T(_("更新时间：%1"), self.comic.update_time))
+    if self.width and self.height and self.width>self.height and #more>0 and (#more>1 or author_label) then
+        local info={text=_("更多资料"),callback=function()
+            UIManager:show(InfoMessage:new{text=table.concat(more,"\n")},"ui")
+        end}
+        if author_label then add_cells({{text=author_label,callback=find_author},info})
+        else add(info.text,info.callback) end
+    else
+        if author_label then add(author_label,find_author) end
+        for _,label in ipairs(more) do add(label) end
     end
 
     -- 版式 / 下载 / 评论入口 (同一行, 等分):
@@ -1207,7 +1225,23 @@ function ComicDetail:buildRowSpecs(reuse_chapters)
     specs[#specs].chapter_header = true
 
     if self._chapter_error then
-        add(_("章节获取失败，点此重试"),function()self:loadChapters(1,true)end)
+        if self.source and self.source.identifier=="bilinovel" and tostring(self._chapter_error):find("浏览器验证",1,true) then
+            add_cells({
+                {text=_("原站二维码"),callback=function()
+                    if not self._closed then require("ui.common.source_verification").showWebsite(self.source,self.comic._id) end
+                end},
+                {text=_("其他源搜书名"),callback=function()
+                    if self._closed or not self.comic.title then return end
+                    local search=require("ui.search"):new{}
+                    search.search_all=true
+                    search.current_keyword=self.comic.title
+                    search.skip_source=self.source
+                    search:performSearch()
+                end},
+            })
+        else
+            add(_("章节获取失败，点此重试"),function()self:loadChapters(1,true)end)
+        end
     end
     if not self.episodes_data then
         return specs

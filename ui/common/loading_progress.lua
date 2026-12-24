@@ -18,7 +18,7 @@ function Progress:init()
     self.progress=self.progress or {stage="body"}
     local status,ratio=self:description()
     self.determinate=ratio~=nil
-    self.text=(self.title or self.chapter_title or "正在加载").."\n"..status.."\n已等待 "..math.floor(socket.gettime()-self.started).." 秒\n轻触取消"
+    self.text=(self.title or self.chapter_title or "正在加载").."\n"..status.."\n已等待 "..math.floor(socket.gettime()-self.started).." 秒\n"..(self.on_preview and "点框内先看结果 · 点框外取消" or "轻触取消")
     Info.init(self)
     local frame=self.movable[1]
     self.bar=require("ui/widget/progresswidget"):new{
@@ -43,6 +43,13 @@ function Progress:init()
         end
     end
     if self.covers_fullscreen then self.movable.unmovable=true end
+end
+function Progress:onTapClose(arg,ges)
+    if self.on_preview and ges and ges.pos and self.movable.dimen and self.movable.dimen:contains(ges.pos) then
+        self.on_preview()
+        return true
+    end
+    return Info.onTapClose(self,arg,ges)
 end
 function Progress:update(progress)
     if self.closed then return end

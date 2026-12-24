@@ -31,6 +31,9 @@ local CoverCache = {}
 -- scheduleIn(0)/nextTick 自排会让 UIManager:handleInput 的
 -- `repeat ... until not _task_queue_dirty` 永不退出, 从而彻底饿死输入。
 local TICK = 0.05
+-- start 只入队，poll 才会发请求，且一次最多收一张。首次派发和有结果时
+-- 提前收发一次，仍给界面留出处理输入的机会。等待网络时维持原轮询间隔。
+local DISPATCH_TICK = 0.01
 
 -- 单张封面的下载超时 (秒)。
 --
@@ -159,7 +162,7 @@ local IDLE_CLOSE_DELAY = 5
 local pump
 local kick
 
-local function schedule_pump(ch)
+local function schedule_pump(ch, dispatch)
     local transport=ch.transport
     if ch.pump_task then UIManager:unschedule(ch.pump_task)end
     local task
@@ -168,7 +171,7 @@ local function schedule_pump(ch)
         if ch.transport==transport and channel==ch then pump(ch) end
     end
     ch.pump_task=task
-    UIManager:scheduleIn(TICK,task)
+    UIManager:scheduleIn(dispatch and DISPATCH_TICK or TICK,task)
 end
 
 --- 排一次"稍后再关"。到点时若又有了活动, 就再等一轮 (不能直接放弃,
@@ -325,7 +328,7 @@ function pump(ch)
         schedule_idle_close(ch)
     else
         ch.driving = true
-        schedule_pump(ch)
+        schedule_pump(ch, res.done and #res.done > 0)
     end
 end
 
@@ -333,7 +336,7 @@ function kick(ch)
     if next(pauses) or not ch.transport then return end
     if ch.driving then return end
     ch.driving = true
-    schedule_pump(ch)
+    schedule_pump(ch, true)
 end
 
 -- Keep callbacks and queued requests, but release the background process

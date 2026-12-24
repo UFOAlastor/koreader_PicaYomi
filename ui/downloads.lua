@@ -143,7 +143,7 @@ function Downloads:_showNow(return_callback)
     for _i, e in ipairs(entries) do
         comics[#comics + 1] = to_comic(e)
         if e.download_state == "downloading" then downloading = downloading + 1 end
-        retryable = retryable + #OfflineLibrary.failedChapters(e.source_id, e._id)
+        retryable = retryable + (e.download_retryable or #OfflineLibrary.failedChapters(e.source_id, e._id))
     end
     self._retry_available = retryable > 0
     self._downloading_count = downloading
@@ -218,7 +218,7 @@ function Downloads:syncProgress()
     for _i, e in ipairs(fresh) do
         map[key_of(e)] = e
         if e.download_state == "downloading" then downloading = downloading + 1 end
-        if #OfflineLibrary.failedChapters(e.source_id, e._id) > 0 then retryable = true end
+        if (e.download_retryable or #OfflineLibrary.failedChapters(e.source_id, e._id)) > 0 then retryable = true end
     end
     local controls_changed = retryable ~= self._retry_available
         or downloading ~= self._downloading_count
@@ -579,7 +579,7 @@ function Downloads:showDeleteMenu()
         processor = function(item) return item end,
         -- 点一部 -> 确认框 (不直接删)
         on_select = function(comic, navigation)
-            if navigation and (navigation.continue_reading or navigation.open_reading) then
+            if navigation and (navigation.continue_reading or navigation.open_reading or navigation.retry_download) then
                 self:openComic(comic, navigation)
             else
                 self:pickForDelete(comic)

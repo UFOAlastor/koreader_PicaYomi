@@ -128,6 +128,10 @@ function ComicListItem:readingAction()
     local sid = self:itemSourceId()
     if not list or list.allow_continue == false or not self.on_select
         or not self.comic._id or type(sid) ~= "string" or sid == "" or sid == "unknown" or sid == "*" then return end
+    if self.comic.download_done==0 then
+        if (self.comic.download_retryable or 0)>0 then return "retry" end
+        return
+    end
     local model = list.comic_model or ComicModel
     local ok, history = pcall(model.getHistoryItem, model, self.comic._id, sid)
     if not ok then return end
@@ -198,7 +202,7 @@ function ComicListItem:buildContent()
     local text_w = self.width - self.cover_w - gap - padding * 2
     local title = comic.title or _("未知标题")
     local action = self:readingAction()
-    self.resume_button, self.start_button = nil, nil
+    self.resume_button, self.start_button, self.retry_button = nil, nil, nil
     local author = comic.author_text or comic.author or _("未知作者")
     local categories = comic.categories_text
     if (not categories or categories == "") and type(comic.categories) == "table" then
@@ -333,14 +337,16 @@ function ComicListItem:buildContent()
         local title_row = title_widget
         if action then
             local button = Button:new{
-                text = action == "continue" and _("继续阅读") or _("开始阅读"), width = button_w,
+                text = action=="retry" and _("重试下载") or action == "continue" and _("继续阅读") or _("开始阅读"), width = button_w,
                 height = Screen:scaleBySize(32), padding = 0,
                 text_font_size = 18,
                 background = self.background,
                 callback = function() self:select(action) end,
                 hold_callback = function() end, -- 不把按钮长按传给历史条目的删除操作。
             }
-            if action == "continue" then self.resume_button = button else self.start_button = button end
+            if action=="retry" then self.retry_button=button
+            elseif action=="continue" then self.resume_button=button
+            else self.start_button=button end
             title_row = HorizontalGroup:new{
                 align = "top", title_widget,
                 HorizontalSpan:new{width = Screen:scaleBySize(4)}, button,
@@ -417,10 +423,11 @@ function ComicListItem:select(action)
     -- before navigating so it cannot rebuild a hidden list or compete for RAM.
     if self.list_ui and self.list_ui.fetch_task then self.list_ui.fetch_task:cancel() end
     if self.on_select then
-        local notice = action and _("正在打开阅读器…") or _("打开详情…")
+        local notice = action=="retry" and _("检查下载状态…") or action and _("正在打开阅读器…") or _("打开详情…")
         LoadingTask.withNotice(notice, self.on_select, self.comic, {
             continue_reading = action == "continue",
             open_reading = action == "start",
+            retry_download = action == "retry",
             origin_list = self.list_ui,
             source_id = self:itemSourceId(),
             source = self.source and self.source.identifier == self:itemSourceId() and self.source or nil,
@@ -1581,6 +1588,10 @@ end
 --- 当前屏优先，最多两项在途，避免一张慢封面阻塞整屏。
 -- 图片仍共用一个异步 worker；不一次性提交整页预取。
 function VisualComicList:cancelCoverSubscriptions(keep_worker)
+    if self._cover_refill then
+        UIManager:unschedule(self._cover_refill)
+        self._cover_refill = nil
+    end
     local subscriptions = self._cover_subscriptions or {}
     self._cover_subscriptions = {}
     for _, cancel in pairs(subscriptions) do pcall(cancel, keep_worker) end
@@ -1650,8 +1661,15 @@ function VisualComicList:dispatchCover(entry, generation)
         self._cover_active = math.max(0, self._cover_active - 1)
         self._cover_metadata_tasks[entry] = nil
         if self._cover_subscriptions then self._cover_subscriptions[entry] = nil end
-        -- 留一小段空闲, 让点击/翻页能被处理
-        UIManager:scheduleIn(0.05, function() self:pumpCoverQueue() end)
+        -- 同步命中由当前循环继续。异步完成先让出本次绘制，同一批只补位一次。
+        if self.cover_busy or self._cover_refill or not self.cover_queue[1] then return end
+        local function refill()
+            if self._cover_refill ~= refill then return end
+            self._cover_refill = nil
+            if not stale() then self:pumpCoverQueue() end
+        end
+        self._cover_refill = refill
+        UIManager:nextTick(refill)
     end
 
     -- 派发取封面: 里面会建下载通道 (fork 子进程 / 取请求头), 内存见底时 fork 会抛。

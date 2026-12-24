@@ -104,6 +104,13 @@ function Cloud:buildRows()
         label_height + 2 * Screen:scaleBySize(6) + 2 * Size.border.thin)
 end
 
+function Cloud:updateTitle(title)
+    if self._closed or self.title==title then return end
+    self.title=title
+    self.header[1][1]:setText(title)
+    UIManager:setDirty(self,"ui")
+end
+
 function Cloud:updateCategories(categories)
     if self._closed then return end
     self.categories=categories

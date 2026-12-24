@@ -24,6 +24,14 @@ local function visibleCategories(categories)
     return visible
 end
 
+local function categoryTitle(items)
+    local title=isNovel() and _("小说分类") or _("漫画分类")
+    if items[1] and items[1].requires_login and not require("source.capabilities").hasAccount(require("source.registry"):getCurrent()) then
+        return title.._(" · 查看书目需登录")
+    end
+    return title
+end
+
 local Categories = WidgetContainer:extend{
     name = "picayomi_categories",
     title = _("分类"),
@@ -98,7 +106,10 @@ function Categories:loadCategories(force)
         local Contract=require("source.contract")
         if self.categories and Contract.serialize(self.categories)==Contract.serialize(data)then return end
         self.categories=data
-        if self.category_menu then self.category_menu:updateCategories(visibleCategories(data))
+        if self.category_menu then
+            local items=visibleCategories(data)
+            self.category_menu:updateTitle(categoryTitle(items))
+            self.category_menu:updateCategories(items)
         else self:showCategoryList()end
     end,{timeout=45,delay=.01,is_cancelled=function()return not valid()end,
         on_error=failure,on_cancel=function()self._category_task=nil;Cache.failure(key)end})
@@ -145,8 +156,9 @@ function Categories:_showCategoryListNow()
         return
     end
     local page
+    local title=categoryTitle(comic_categories)
     page = CategoryCloud:new{
-        title = isNovel() and _("小说分类") or _("漫画分类"),
+        title = title,
         categories = comic_categories,
         extra_buttons={{text=_("刷新"),callback=function()self:loadCategories(true)end}},
         on_select = function(category) self:onCategorySelected(category) end,
@@ -226,7 +238,20 @@ function Categories:onCategoryHold(category)
 end
 
 function Categories:loadCategoryComics(category, page, sort)
-    if not require("ui.common.source_access").check(require("source.registry"):getCurrent(),"categories") then return end
+    local source=require("source.registry"):getCurrent()
+    if not require("ui.common.source_access").check(source,"categories") then return end
+    if category.requires_login and not require("source.capabilities").hasAccount(source) then
+        local owner=self.category_menu
+        local function active()
+            return owner and self.category_menu==owner and not owner._closed and require("source.registry"):getCurrent()==source
+        end
+        require("ui.login").forSource(source,active,function()
+            if not require("source.capabilities").hasAccount(source) then return end
+            owner:updateTitle(categoryTitle(owner.categories))
+            self:loadCategoryComics(category,page,sort)
+        end)
+        return
+    end
     -- 设置当前分类和页面
     self.current_category = category
     page = page or 1

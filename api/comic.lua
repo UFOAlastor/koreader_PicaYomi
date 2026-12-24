@@ -214,7 +214,7 @@ end
 --                 from_beginning = <bool, true 表示"从头读">,
 --                 view_mode_hint = { comic_id, source_id, mode } (同本换章时提供) }
 -- @return ok, path, doc_class, session, err
-function ComicAPI:prepareComic(comicId, order, context)
+function ComicAPI:prepareComic(comicId, order, context, fetch_pages)
     local now = require("socket").gettime
     local started = now()
     local sid = context and context.source_id
@@ -258,7 +258,8 @@ function ComicAPI:prepareComic(comicId, order, context)
         -- (2026-10-18)。崩溃前的可用内存只能靠这一行留下来。
         if Diag.enabled then pcall(Diag.snapshot,"准备打开阅读器") end
         if Diag.enabled then open_mark(comicId, order, "取图片列表…") end
-        local ok, fetched, fetch_error = source:getAllChapterImages(comicId, order)
+        local fetch = fetch_pages or source.getAllChapterImages
+        local ok, fetched, fetch_error = fetch(source, comicId, order)
         if not ok or type(fetched)~="table" or type(fetched.images)~="table" or #fetched.images == 0 then
             if Diag.enabled then open_mark(comicId, order, "图片列表失败") end
             local reason = fetch_error or (type(fetched)=="string" and fetched)
@@ -338,9 +339,8 @@ end
 -- 「取章节列表 → 取图片列表 → 打开文档」整条链跑在一个 Trapper 协程里:
 -- 步骤之间交回控制权，点掉加载提示即取消本次打开。
 --
--- 取消只能在**步骤之间**生效: 单条 HTTP 请求是同步的, 中途打不断 (Lua 单线程 +
--- 同步 socket)。所以要压缩的是"步数 × 每步耗时" —— 这也是上面 prepareComic 里
--- 去掉"打开前同步下第 1 页"的原因。
+-- 在线源的图片列表通过 LoadingTask 获取，等待网络时也可取消。
+-- 离线章节和已命中缓存的列表不额外等待。
 --
 -- 本函数**立即返回** (协程在第一个 yield 处让出), 结果经 on_done 送达:
 --   on_done(ok, err, episodes)
@@ -414,6 +414,54 @@ function ComicAPI:getAndOpenComic(comicId, order, epId, detail_menu_to_close, co
         return true
     end
 
+    -- Trapper owns the opening notice and standby lock. Only the list
+    -- request runs as an async task, never construction of the reader/session.
+    local interrupted=false
+    local function fetchPages(source,id,chapter)
+        local notice=Trapper.current_widget
+        if not notice or not source._source_runtime or source._offline then
+            return source:getAllChapterImages(id,chapter)
+        end
+        local thread=coroutine.running()
+        local waiting,ready,ok,data,err
+        local function wake()
+            if waiting then coroutine.resume(thread) end
+        end
+        local function complete(success,result,reason)
+            if ready then return end
+            ok,data,err,ready=success,result,reason,true
+            -- Release the HTTP worker before allocating the image transport.
+            if waiting then UIManager:nextTick(wake) end
+        end
+        local LoadingTask=require("ui.common.loading_task")
+        local sid=context and context.source_id
+        local function stale()
+            if LoadingTask.suspended or Trapper.current_widget~=notice then return true end
+            if sid then return SourceRegistry:get(sid)~=source end
+            return SourceRegistry:getCurrent()~=source
+        end
+        local handle=LoadingTask.background(nil,function()
+            complete(source:getAllChapterImages(id,chapter))
+        end,{
+            reuse_worker=true,is_cancelled=stale,
+            on_cancel=function() interrupted=true;complete(false) end,
+            on_error=function(reason) complete(false,nil,reason) end,
+        })
+        if not ready then
+            waiting=true
+            notice.dismiss_callback=function()
+                if not waiting or interrupted then return end
+                interrupted=true
+                handle:cancel()
+            end
+            coroutine.yield()
+            waiting=false
+            notice.dismiss_callback=nil
+        end
+        if interrupted or stale() then interrupted=true;return false end
+        return ok,data,err
+    end
+
     local function run()
         -- 上一次任务可能被中止过, 会留下未关闭的控件与自定义文案
         Trapper:reset()
@@ -436,7 +484,12 @@ function ComicAPI:getAndOpenComic(comicId, order, epId, detail_menu_to_close, co
         end
 
         -- 步骤 2: 取图片列表 + 建流式会话 (取消点)
-        local ok, path, doc_class, _session, err = self:prepareComic(comicId, order, context)
+        local notice=Trapper.current_widget
+        local ok, path, doc_class, _session, err = self:prepareComic(comicId, order, context, fetchPages)
+        if interrupted then
+            if Trapper.current_widget==notice then Trapper:clear() end
+            return finish(false,nil)
+        end
         opening_session = _session
         if not ok then
             return fail("获取漫画失败", err or _("获取漫画图片失败"))

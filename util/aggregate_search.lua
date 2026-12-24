@@ -14,14 +14,19 @@ function M.sources(registry,current)
     end
     return out
 end
-function M.new(sources,keyword,previous)
+function M.new(sources,keyword,previous,target)
     local self={keyword=keyword,states={},items={},seen={}}
     for _,source in ipairs(sources)do
         local old=previous and previous.states[source.identifier]
         local same=old and old.source==source
         local state={source=source,status=same and old.status=="complete"and "complete"or "queued",
             page=same and old.page or 1,count=same and old.count or 0,pages_seen={}}
-        if same then for key,value in pairs(old.pages_seen or {})do state.pages_seen[key]=value end end
+        if same then
+            for key,value in pairs(old.pages_seen or {})do state.pages_seen[key]=value end
+            if old.status=="failed" and (target and source~=target or not target and (old.browser or old.login)) then
+                state.status,state.error,state.login,state.browser,state.challenge="failed",old.error,old.login,old.browser,old.challenge
+            end
+        end
         self.states[source.identifier]=state
     end
     if previous then
@@ -33,13 +38,16 @@ function M.new(sources,keyword,previous)
     return setmetatable(self,{__index=M})
 end
 function M:summary()
-    local finished,complete,failed=0,0,0
+    local finished,complete,failed,login,browser=0,0,0,0,0
     for _,source in ipairs(self.sources)do
         local state=self.states[source.identifier]
         if state.status=="complete"then complete=complete+1;finished=finished+1
-        elseif state.status=="failed"then failed=failed+1;finished=finished+1 end
+        elseif state.status=="failed"then
+            failed=failed+1;finished=finished+1
+            if state.login then login=login+1 elseif state.browser then browser=browser+1 end
+        end
     end
-    return {finished=finished,total=#self.sources,complete=complete,failed=failed,count=#self.items}
+    return {finished=finished,total=#self.sources,complete=complete,failed=failed,count=#self.items,login=login,browser=browser,retryable=failed-login-browser}
 end
 function M:wake()
     local signal=self.signal;self.signal=nil
@@ -49,6 +57,16 @@ function M:await()
     if not self.active then return end
     local signal={};self.signal=signal
     coroutine.yield({join={signal},ready=function()return not self.active end})
+end
+function M:keepResults()
+    if not self.active or #self.items==0 then return end
+    for _,state in pairs(self.states) do
+        if state.status~="complete" and state.status~="failed" then
+            state.status="failed"
+            state.error="已暂停，可继续搜索"
+        end
+    end
+    self:cancel()
 end
 function M:cancel()
     self.active=false
@@ -156,7 +174,11 @@ function M:start(opts)
             if state.status=="queued"then
                 state.status="running";self.running=self.running+1
                 local task=Async.run(function()
-                    if Caps.needsLogin(source,"search")then error("请先登录"..(source.name or source.identifier).."账号")end
+                    if Caps.needsLogin(source,"search")then
+                        state.login=true
+                        failed(state,"请先登录")
+                        return
+                    end
                     if opts.admit and not opts.admit()then error("可用内存不足，已保留取得的结果")end
                     last_request[source]=clock()
                     local reply=opts.verification and opts.verification[source]
@@ -174,7 +196,13 @@ function M:start(opts)
                     if not ok and type(err)=="table" and err.code=="verification_required" then
                         state.challenge=err;failed(state,"该源需要输入图片验证码，请点击重试");return
                     end
-                    if not ok then error(require("ui.common.error_message").describe(err))end
+                    if not ok then
+                        local reason=require("ui.common.error_message").describe(err)
+                        if reason:find("浏览器验证",1,true) then state.browser=true
+                        elseif reason:find("登录",1,true) and (source.capabilities or {}).login then state.login=true end
+                        failed(state,reason)
+                        return
+                    end
                     local more=receive(state,data)
                     state.task=nil;self.running=self.running-1
                     if more then

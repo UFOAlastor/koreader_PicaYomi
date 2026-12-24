@@ -163,11 +163,12 @@ function Search:_leaveNow()
     if self.search_task then self.search_task:cancel();self.search_task=nil end
     if self.aggregate_batch then self.aggregate_batch:cancel();self.aggregate_batch=nil end
     self:closeSearchDialog()
-    for _,name in ipairs({"history_delete_dialog","history_menu","result_menu"})do
+    for _,name in ipairs({"empty_dialog","history_delete_dialog","history_menu","result_menu"})do
         local widget=self[name];self[name]=nil
         if widget and WidgetSweep.isInStack(widget)then UIManager:close(widget,"ui")end
     end
     self.aggregate_results=nil
+    self.skip_source=nil
     if self.return_callback then self.return_callback()end
 end
 
@@ -377,13 +378,16 @@ function Search:performSearch()
         else
             if type(err)=="table" and err.code=="cancelled" then return end
             local reason=require("ui.common.error_message").describe(err)
-            if reason:find("浏览器验证",1,true) then
+            if reason:find("浏览器验证",1,true) and source.identifier=="bilinovel" then
+                self:showAlternatives(reason,true)
+            elseif reason:find("浏览器验证",1,true) then
                 UIManager:show(ConfirmBox:new{
                     text=reason.."\n".._("要用同一关键词搜索全部源吗？"),
                     ok_text=_("搜索全部源"),cancel_text=_("关闭"),
                     ok_callback=function()
                         if not current() then return end
                         self.search_all=true
+                        self.skip_source=source
                         self.current_page=1
                         self:performSearch()
                     end,
@@ -411,6 +415,44 @@ function Search:_sortOptions()
     return source:getSortOptions("search") or {}
 end
 
+function Search:showAlternatives(reason,blocked)
+    local source=require("source.registry"):getCurrent()
+    local generation,keyword=self._query_generation,self.current_keyword
+    local dialog
+    local function choose(fn)
+        return function()
+            if self._left or self._query_generation~=generation or self.empty_dialog~=dialog
+                or not WidgetSweep.isInStack(dialog) then return end
+            self.empty_dialog=nil
+            UIManager:close(dialog,"ui")
+            if require("source.registry"):getCurrent()==source then fn() end
+        end
+    end
+    local rows={
+        {{text=_("修改关键词"),callback=choose(function() self:showSearchDialog(keyword) end)}},
+        {{text=blocked and _("搜索其他源") or _("搜索全部源"),callback=choose(function()
+            self.search_all=true
+            self.skip_source=blocked and source or nil
+            self.current_page=1
+            self:performSearch()
+        end)}},
+    }
+    if blocked then
+        rows[#rows+1]={{text=_("原站二维码"),callback=choose(function()
+            require("ui.common.source_verification").showWebsite(source)
+        end)}}
+    end
+    rows[#rows+1]={{text=_("关闭"),callback=choose(function()self:leave()end)}}
+    dialog=ButtonDialog:new{is_picayomi_page=true,title=reason,text=reason,buttons=rows}
+    -- A swipe should navigate, never drag the choice box across the screen.
+    dialog.movable.ges_events={}
+    dialog.is_popout=true
+    dialog.dimen=Screen:getSize()
+    MenuSwipe.attach(dialog,rows[#rows][1].callback)
+    self.empty_dialog=dialog
+    UIManager:show(dialog,"ui")
+end
+
 function Search:showSearchResults()
     if self.search_all then return self:showAggregateResults()end
     self.source = require("source.registry"):getCurrent()
@@ -424,9 +466,7 @@ function Search:showSearchResults()
     if not self.search_results or #self.search_results == 0 then
         -- 没有结果: 旧列表必须收掉 (否则关掉提示又回到一份过期的结果)
         if old_list then UIManager:close(old_list, "ui") end
-        UIManager:show(InfoMessage:new{
-            text = T(self.source and self.source.content_type=="novel" and _("没有找到与【%1】相关的小说") or _("没有找到与【%1】相关的漫画"), self.current_keyword),
-        }, "ui")
+        self:showAlternatives(T(self.source and self.source.content_type=="novel" and _("没有找到与【%1】相关的小说") or _("没有找到与【%1】相关的漫画"), self.current_keyword))
         return
     end
 
@@ -537,7 +577,7 @@ function Search:showComicDetail(comic, navigation)
 end
 
 
-function Search:performAggregateSearch(retry)
+function Search:performAggregateSearch(retry,target)
     local Registry=require("source.registry")
     local Service=require("util.aggregate_search")
     local Async=require("network.async_task")
@@ -550,7 +590,13 @@ function Search:performAggregateSearch(retry)
     local generation=self._query_generation
     local function current()return not self._left and self._query_generation==generation and Registry:getCurrent()==source end
     local sources=previous and previous.sources or Service.sources(Registry,source)
-    local batch=Service.new(sources,self.current_keyword,previous)
+    if not previous and self.skip_source then
+        local filtered={}
+        for _,s in ipairs(sources) do if s~=self.skip_source then filtered[#filtered+1]=s end end
+        sources=filtered
+        self.skip_source=nil
+    end
+    local batch=Service.new(sources,self.current_keyword,previous,target)
     self.aggregate_batch=batch;self.aggregate_source=source
     local loading=require("ui.common.loading_progress"):new{
         title="搜索："..self.current_keyword,covers_fullscreen=not self.result_menu,progress={message="正在搜索",completed=0,total=#sources},
@@ -562,7 +608,7 @@ function Search:performAggregateSearch(retry)
         if previous then
             for _,entry in ipairs(sources) do
                 local state=previous.states[entry.identifier]
-                if state and state.challenge then
+                if state and state.challenge and batch.states[entry.identifier].status=="queued" then
                     local function refresh(context)
                         local ok, data, err = entry:search(batch.keyword, state.page, nil, nil, context)
                         if not ok and type(err)=="table" and err.code=="verification_required" then
@@ -579,7 +625,12 @@ function Search:performAggregateSearch(retry)
         end
         batch:start{verification=replies,fetched=fetched,on_progress=function(p)
             if current()and not loading.closed then
-                loading:update{message="正在搜索",completed=p.finished,total=p.total}
+                if p.count>0 and p.finished<p.total then
+                    loading.on_preview=function()
+                        if current() and not loading.closed then batch:keepResults() end
+                    end
+                else loading.on_preview=nil end
+                loading:update{message=string.format("已找到 %d 项 · 已查来源",p.count),completed=p.finished,total=p.total}
             end
         end,admit=function()
             local snapshot=require("util.memory_guard").instance():snapshot()
@@ -587,9 +638,10 @@ function Search:performAggregateSearch(retry)
         end}
         batch:await()
         if not current()then batch:cancel();LoadingTask.close(loading);return end
+        loading.on_preview=nil
         loading:update{message="正在整理结果"}
         local items=require("util.search_rank").rank(batch.items,self.current_keyword,source and source.identifier,function()Async.wait(.001)end)
-        if not current()then return end
+        if not current()then LoadingTask.close(loading);return end
         self.aggregate_results=items
         LoadingTask.close(loading)
         self:showAggregateResults()
@@ -624,9 +676,9 @@ function Search:showAggregateResults()
     result=require("ui.aggregate_search"):new{
         title=string.format("全部源：%s · %d/%d 源成功",self.current_keyword,s.complete,s.total),
         comics=comics,source=self.aggregate_source,batch=self.aggregate_batch,
-        retry_search=function()
+        retry_search=function(target)
             if self._left or self.result_menu~=result then return end
-            self:performAggregateSearch(true)
+            self:performAggregateSearch(true,target)
         end,
         on_select=function(comic,navigation)self:showComicDetail(comic,navigation)end,
         on_back=function()self:leave()end,

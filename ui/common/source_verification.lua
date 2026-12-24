@@ -128,4 +128,17 @@ function V.run(source, operation, silent)
         context = {verification=reply}
     end
 end
+-- Only a public, known origin and numeric work id are encoded. Never put
+-- cookies, query text or a server-supplied redirect in the QR code.
+function V.showWebsite(source,id)
+    if not source or source.identifier~="bilinovel" then return end
+    local url="https://www.bilinovel.net/"
+    if id and tostring(id):match("^%d+$") and #tostring(id)<=32 then
+        url=url.."novel/"..tostring(id)..".html"
+    end
+    return require("ui.common.qr_info").show{
+        url=url,title_text="哔哩轻小说 · 原站",
+        hint="扫码在浏览器查看 · 验证不会同步到阅读器",
+    }
+end
 return V

@@ -1253,7 +1253,7 @@ local function too_large_text(info)
         return _("图片过大，缩小解码失败")
     elseif reason == "memory_budget" then
         -- The existing bounded recovery redraws this page automatically.
-        return _("加载中…")
+        return _("内存不足，等待释放…")
     end
     -- format_unsupported (以及任何未知原因): 说清尺寸, 这是"不能缩"的依据
     if info and info.w and info.h then
@@ -1674,6 +1674,7 @@ function MultiImageDoc:openPage(n)
                     placeholder_page(current_page_state(self.session,n)):draw(dc,target)
                 else
                     local placeholder = placeholder_page("too_large",{reason=reason=="memory_budget" and reason or "decode_failed"})
+                    page.placeholder_text=placeholder.placeholder_text
                     placeholder:draw(dc,target)
                     if reason=="memory_budget" then
                         local before=decode_budget()

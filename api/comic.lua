@@ -8,7 +8,7 @@
 -- 章节图片的下载与 CBZ 打包都不在这里了 (见 network/download_manager.lua 的说明)。
 
 local logger = require("util.logger")
-local SourceRegistry = require("source.registry")
+local SourceRegistry = require("source.picayomi_registry")
 local DownloadManager = require("network.download_manager")
 local Diag = require("util.diag")
 local ViewMode = require("ui.common.view_mode")

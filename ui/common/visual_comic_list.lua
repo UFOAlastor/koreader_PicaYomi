@@ -628,7 +628,7 @@ function VisualComicList:init()
     -- (KOReader 的 InputDialog 也用这个标记)
     self.covers_fullscreen = true
     if not self.source then
-        local ok, SourceRegistry = pcall(require, "source.registry")
+        local ok, SourceRegistry = pcall(require, "source.picayomi_registry")
         if ok and SourceRegistry then
             self.source = SourceRegistry:getCurrent()
         end
@@ -818,7 +818,7 @@ end
 function VisualComicList:sourceForComic(comic)
     local sid=comic and comic.source_id or self.source_id
     if sid==self.source_id then return self.source end
-    local source=require("source.registry"):get(sid)
+    local source=require("source.picayomi_registry"):get(sid)
     return source and not source._offline and source or nil
 end
 

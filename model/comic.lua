@@ -32,7 +32,7 @@ end
 
 --- 当前源 identifier (历史记录归属用)
 local function currentSourceId()
-    local ok, reg = pcall(require, "source.registry")
+    local ok, reg = pcall(require, "source.picayomi_registry")
     if ok and reg and reg.getCurrentId then
         local id = reg:getCurrentId()
         if id then return id end

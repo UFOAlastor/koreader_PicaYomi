@@ -144,7 +144,7 @@ function Picayomi:init()
         end
 
         -- 初始化源注册表
-        local SourceRegistry = require("source.registry")
+        local SourceRegistry = require("source.picayomi_registry")
         SourceRegistry:initBuiltinSources()
 
         -- 上次退出时没下完的章节标成"部分完成": 进程已经换了, 队列里的

@@ -82,7 +82,7 @@ end
 local function source_label(source_id)
     local sid = tostring(source_id or "")
     if sid == "" then return nil end
-    local ok, SourceRegistry = pcall(require, "source.registry")
+    local ok, SourceRegistry = pcall(require, "source.picayomi_registry")
     local source = ok and SourceRegistry and SourceRegistry:get(sid)
     if source and type(source.name) == "string" and source.name ~= "" then
         return source.name
@@ -317,7 +317,7 @@ end
 
 --- 按源的 identifier 找源实例
 function Downloads:sourceFor(sid)
-    local ok, SourceRegistry = pcall(require, "source.registry")
+    local ok, SourceRegistry = pcall(require, "source.picayomi_registry")
     if not ok or not SourceRegistry then return nil end
     local source = SourceRegistry:get(sid)
     return source and not source._offline and source or nil
@@ -478,7 +478,7 @@ function Downloads:openComic(comic, navigation)
         return
     end
 
-    local SourceRegistry = require("source.registry")
+    local SourceRegistry = require("source.picayomi_registry")
     local source = SourceRegistry:get(sid)
     if not source then
         source = require("source.offline").new(sid)

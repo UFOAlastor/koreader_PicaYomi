@@ -356,7 +356,7 @@ function Dashboard:startPreviews()
             index=index+1;local tile=self.tiles[index]
             if not tile then return end
             local comic=tile.comic;local sid=comic.source_id or source and source.identifier
-            local item_source=source and source.identifier==sid and source or require("source.registry"):get(sid)
+            local item_source=source and source.identifier==sid and source or require("source.picayomi_registry"):get(sid)
             local function ensure()
                 if not alive()then return end
                 local completed=false

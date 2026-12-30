@@ -27,7 +27,7 @@ function M.shutdownTasks()
         function()require("util.favorites").releaseMemory()end,
         function()require("util.cache"):clear()end,
         function()
-            for _,source in pairs(require("source.registry"):getAll())do
+            for _,source in pairs(require("source.picayomi_registry"):getAll())do
                 if source.releaseMemory then source:releaseMemory()end
             end
         end,

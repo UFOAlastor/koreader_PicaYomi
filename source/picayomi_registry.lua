@@ -1,4 +1,4 @@
--- source/registry.lua
+-- source/picayomi_registry.lua
 -- 漫画源注册表
 -- 管理所有可用的漫画源，支持按名称获取和切换
 

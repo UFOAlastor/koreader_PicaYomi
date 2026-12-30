@@ -48,7 +48,7 @@ end
 --- 当前源名称 (用于界面标题)
 function Login:getSourceName()
     if self.target then return self.target.name or self.target.identifier end
-    local ok, SourceRegistry = pcall(require, "source.registry")
+    local ok, SourceRegistry = pcall(require, "source.picayomi_registry")
     if ok and SourceRegistry then
         local s = SourceRegistry:getCurrent()
         if s and s.name then return s.name end
@@ -199,7 +199,7 @@ function Login.forSource(source,valid,resume)
     local form=Login:new{}
     form.target=source
     function form:active()
-        return valid() and require("source.registry"):get(source.identifier)==source
+        return valid() and require("source.picayomi_registry"):get(source.identifier)==source
     end
     function form:login(email,password)
         if not self:active() then return end
@@ -224,7 +224,7 @@ function Login.forSource(source,valid,resume)
 end
 
 function Login:login(email, password)
-    local login_source=require("source.registry"):getCurrent()
+    local login_source=require("source.picayomi_registry"):getCurrent()
     -- 记录登录输入（不包含密码）
     if logger.enabled then logger.info("Login: 开始登录") end
 
@@ -302,7 +302,7 @@ function Login:showUserInfo(profile)
 
     -- 构建用户信息按钮
     local this = self
-    local source=require("source.registry"):getCurrent()
+    local source=require("source.picayomi_registry"):getCurrent()
     local old_dialog = self.user_dialog
     self.user_dialog = ButtonDialog:new{
         is_picayomi_page = true, -- 同 showLoginForm: 它是本次会话的第一层插件控件
@@ -373,13 +373,13 @@ function Login:fetchUserProfile(opening)
     UIManager:show(loading, "ui")
     UIManager:forceRePaint()
 
-    local source = require("source.registry"):getCurrent()
+    local source = require("source.picayomi_registry"):getCurrent()
     return LoadingTask.background(loading, function()
         local success, profile, error_msg = LoadingTask.call(loading, function()
             return self.auth_api:getProfile()
         end)
 
-        if require("source.registry"):getCurrent() ~= source then return end
+        if require("source.picayomi_registry"):getCurrent() ~= source then return end
         if success and profile then
             -- 显示成功消息
             if not opening then
@@ -398,7 +398,7 @@ function Login:fetchUserProfile(opening)
                 text = T(_("获取用户信息失败: %1"), require("ui.common.error_message").describe(error_msg)),
             }, "ui")
         end
-    end, {timeout=35, is_cancelled=function() return require("source.registry"):getCurrent() ~= source end})
+    end, {timeout=35, is_cancelled=function() return require("source.picayomi_registry"):getCurrent() ~= source end})
 end
 
 function Login:confirmLogout()

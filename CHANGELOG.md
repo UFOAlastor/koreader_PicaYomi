@@ -1,5 +1,17 @@
 # 更新记录
 
+## 1.6.15 — 2026-12-30
+
+### 中文
+
+- 修复与部分插件一起使用时 PicaYomi 无法启动、工具菜单中看不到入口的问题。
+- 如果工具菜单中已找不到 Picayomi，请退出 KOReader，备份旧插件后手动安装新版，再重新启动 KOReader。
+
+### English
+
+- Fixed a startup issue that could hide Picayomi from the Tools menu when used alongside certain other plugins.
+- If Picayomi is missing from the Tools menu, exit KOReader, back up the old plugin, install the new version manually, and restart KOReader.
+
 ## 1.6.14 — 2026-12-24
 
 ### 中文

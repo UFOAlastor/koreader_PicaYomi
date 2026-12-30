@@ -1504,7 +1504,7 @@ function PicaReader:open(comic, episode, episodes_list, return_callback, detail_
     -- (调用方 ui/common/comic_detail 会带上自己的 source_id; 兜底取当前源)
     -- 换章 (onEndOfBook -> self:open) 不带 opts: 沿用上一次的值, 不要退回"当前源"
     self.source_id = (opts and opts.source_id) or self.source_id
-        or require("source.registry"):getCurrentId()
+        or require("source.picayomi_registry"):getCurrentId()
 
     -- 设置返回回调
     self.on_return_callback = return_callback or function()

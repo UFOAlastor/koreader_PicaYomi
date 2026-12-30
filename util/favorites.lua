@@ -258,7 +258,7 @@ function M.promptLocalSync(source)
     local generation=source.sessionGeneration and source:sessionGeneration()
     local function same_session()
         return source:isLoggedIn() and (not generation or source:sessionGeneration()==generation)
-            and require("source.registry"):getCurrent()==source
+            and require("source.picayomi_registry"):getCurrent()==source
     end
     local Info=require("ui.common.result_notice")
     local function full_refresh() UI:setDirty(nil,"full") end

@@ -1,6 +1,6 @@
 -- ui/home.lua
 -- PicaYomi 主界面
--- 使用新架构 (source.registry + network.download_manager)
+-- 使用新架构 (source.picayomi_registry + network.download_manager)
 
 local CenterContainer = require("ui/widget/container/centercontainer")
 local Device = require("device")
@@ -33,7 +33,7 @@ local LoadingTask = require("ui.common.loading_task")
 local SourceAccess = require("ui.common.source_access")
 
 -- 新架构模块
-local SourceRegistry = require("source.registry")
+local SourceRegistry = require("source.picayomi_registry")
 local DownloadManager = require("network.download_manager")
 local config = require("util.config")
 
@@ -851,7 +851,7 @@ function Home:showSourceSwitcher()
 end
 
 function Home:_showSourceSwitcherNow()
-    local SourceRegistry = require("source.registry")
+    local SourceRegistry = require("source.picayomi_registry")
     local current_id = SourceRegistry:getCurrentId()
 
     local item_table = {}
@@ -929,7 +929,7 @@ end
 
 --- 切换当前源并重建主菜单
 function Home:switchSource(identifier)
-    local SourceRegistry = require("source.registry")
+    local SourceRegistry = require("source.picayomi_registry")
     if not SourceRegistry:switch(identifier) then
         UIManager:show(InfoMessage:new{ text = _("切换源失败") }, "ui")
         return

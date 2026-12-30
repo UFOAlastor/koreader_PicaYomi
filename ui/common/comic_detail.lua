@@ -59,7 +59,7 @@ local ROW_H = Screen:scaleBySize(48)
 local FixedBox = require("ui.common.fixed_box")
 
 local CoverCache = require("util.cover_cache")
-local SourceRegistry = require("source.registry")
+local SourceRegistry = require("source.picayomi_registry")
 local ComicModel = require("model.comic")
 local JN = require("util.json_null")
 local WidgetSweep = require("util.widget_sweep")

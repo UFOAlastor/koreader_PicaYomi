@@ -34,7 +34,7 @@ end
 
 -- External cache identities include the source; builtins keep legacy paths.
 local function cache_identity(comic_id, order, source_id)
-    source_id = source_id or require("source.registry"):getCurrentId()
+    source_id = source_id or require("source.picayomi_registry"):getCurrentId()
     if source_id and not require("source.identity").legacyCache(source_id) then
         local hash = require("ffi/sha2").sha256
         return "ext_" .. hash(source_id .. ":" .. tostring(comic_id)):sub(1, 32),

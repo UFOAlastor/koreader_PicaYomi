@@ -45,7 +45,7 @@ function Search:init()
     self.current_page = 1
     self.total_pages = 1
     self.total_count = nil
-    self:ensureSourceSort(require("source.registry"):getCurrent())
+    self:ensureSourceSort(require("source.picayomi_registry"):getCurrent())
     self.current_keyword = ""
 end
 
@@ -91,7 +91,7 @@ function Search:closeSearchDialog(expected)
 end
 
 function Search:showSearchDialog(input)
-    self.source=require("source.registry"):getCurrent()
+    self.source=require("source.picayomi_registry"):getCurrent()
     self:ensureSourceSort(self.source)
     self:closeSearchDialog()
     self._left=false
@@ -347,7 +347,7 @@ function Search:performSearch()
     if not saved then
         UIManager:show(InfoMessage:new{text=T(_("搜索历史保存失败：%1"),save_error)},"ui")
     end
-    local source=require("source.registry"):getCurrent()
+    local source=require("source.picayomi_registry"):getCurrent()
     self:ensureSourceSort(source)
     if self.search_all then self:performAggregateSearch(false);return end
     if not require("ui.common.source_access").check(source,"search")then return end
@@ -357,7 +357,7 @@ function Search:performSearch()
     if self.search_task then self.search_task:cancel()end
     local function current()
         return not self._left and self._query_generation==generation
-            and require("source.registry"):getCurrent()==source
+            and require("source.picayomi_registry"):getCurrent()==source
     end
     local loading=require("ui/widget/infomessage"):new{text=T(_("搜索【%1】…（点击取消）"),keyword)}
     UIManager:show(loading,"ui");UIManager:forceRePaint()
@@ -410,13 +410,13 @@ end
 
 --- 当前源声明的搜索排序选项 (空表 -> 界面不显示排序按钮)
 function Search:_sortOptions()
-    local source = require("source.registry"):getCurrent()
+    local source = require("source.picayomi_registry"):getCurrent()
     if not (source and source.getSortOptions) then return {} end
     return source:getSortOptions("search") or {}
 end
 
 function Search:showAlternatives(reason,blocked)
-    local source=require("source.registry"):getCurrent()
+    local source=require("source.picayomi_registry"):getCurrent()
     local generation,keyword=self._query_generation,self.current_keyword
     local dialog
     local function choose(fn)
@@ -425,7 +425,7 @@ function Search:showAlternatives(reason,blocked)
                 or not WidgetSweep.isInStack(dialog) then return end
             self.empty_dialog=nil
             UIManager:close(dialog,"ui")
-            if require("source.registry"):getCurrent()==source then fn() end
+            if require("source.picayomi_registry"):getCurrent()==source then fn() end
         end
     end
     local rows={
@@ -455,7 +455,7 @@ end
 
 function Search:showSearchResults()
     if self.search_all then return self:showAggregateResults()end
-    self.source = require("source.registry"):getCurrent()
+    self.source = require("source.picayomi_registry"):getCurrent()
     -- 换排序 / 重搜时旧列表要收掉, 否则窗口栈里会堆出多层一模一样的列表
     -- (踩过: "点了没反应" 就是这种堆叠造成的)。
     -- 但**不能先关再建**: 建新列表要排版, 中间露出来的是搜索框 (上一页) ——
@@ -475,7 +475,7 @@ function Search:showSearchResults()
         table.insert(comics, self.comic_model:processComicData(comic))
     end
 
-    local source=require("source.registry"):getCurrent()
+    local source=require("source.picayomi_registry"):getCurrent()
     local function fetch(page,silent)
         return require("ui.common.source_verification").run(source,function(context)
             return self.comic_api:searchComics(self.current_keyword, page, self.current_sort,context)
@@ -529,7 +529,7 @@ function Search:showComicDetail(comic, navigation)
     -- "进详情再返回, 列表又从第一页开始"。与 ui/home.lua / ui/history.lua 一致。
     -- (结果列表压在搜索输入框之上, 输入框在搜索发起时已关闭, 见 showSearchDialog 的
     --  调用点 —— 所以这里露出来的就是结果列表本身。)
-    local registry=require("source.registry")
+    local registry=require("source.picayomi_registry")
     local sid=comic.source_id or navigation and navigation.source_id
     local source=sid and registry:get(sid) or navigation and navigation.source or registry:getCurrent()
     if sid and (not source or source.identifier~=sid or source._offline)then
@@ -578,7 +578,7 @@ end
 
 
 function Search:performAggregateSearch(retry,target)
-    local Registry=require("source.registry")
+    local Registry=require("source.picayomi_registry")
     local Service=require("util.aggregate_search")
     local Async=require("network.async_task")
     local source=Registry:getCurrent()

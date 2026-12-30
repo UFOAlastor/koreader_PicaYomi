@@ -8,7 +8,7 @@
 --   htcomic     -> login(账号, 密码) (可选, 不登录也能浏览)
 
 local logger = require("util.logger")
-local SourceRegistry = require("source.registry")
+local SourceRegistry = require("source.picayomi_registry")
 
 local AuthAPI = {}
 

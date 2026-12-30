@@ -12,7 +12,7 @@ local ComicDetail = require("ui.common.comic_detail")
 local CategoryCloud = require("ui.common.category_cloud")
 local WidgetSweep = require("util.widget_sweep")
 local function isNovel()
-    local source=require("source.registry"):getCurrent()
+    local source=require("source.picayomi_registry"):getCurrent()
     return source and source.content_type=="novel"
 end
 
@@ -26,7 +26,7 @@ end
 
 local function categoryTitle(items)
     local title=isNovel() and _("小说分类") or _("漫画分类")
-    if items[1] and items[1].requires_login and not require("source.capabilities").hasAccount(require("source.registry"):getCurrent()) then
+    if items[1] and items[1].requires_login and not require("source.capabilities").hasAccount(require("source.picayomi_registry"):getCurrent()) then
         return title.._(" · 查看书目需登录")
     end
     return title
@@ -70,7 +70,7 @@ function Categories:show(return_callback)
 end
 
 function Categories:loadCategories(force)
-    local source=require("source.registry"):getCurrent()
+    local source=require("source.picayomi_registry"):getCurrent()
     if not require("ui.common.source_access").check(source,"categories") then return end
     if self._category_task then return end
     local Cache=require("util.category_cache")
@@ -81,7 +81,7 @@ function Categories:loadCategories(force)
     if not Cache.admit(key,force)then return end
     local page=self.category_menu
     local function valid()
-        return require("source.registry"):getCurrent()==source
+        return require("source.picayomi_registry"):getCurrent()==source
             and (not page or self.category_menu==page and not page._closed)
             and (not key or source:detailCacheScope("category-labels")==key)
     end
@@ -238,12 +238,12 @@ function Categories:onCategoryHold(category)
 end
 
 function Categories:loadCategoryComics(category, page, sort)
-    local source=require("source.registry"):getCurrent()
+    local source=require("source.picayomi_registry"):getCurrent()
     if not require("ui.common.source_access").check(source,"categories") then return end
     if category.requires_login and not require("source.capabilities").hasAccount(source) then
         local owner=self.category_menu
         local function active()
-            return owner and self.category_menu==owner and not owner._closed and require("source.registry"):getCurrent()==source
+            return owner and self.category_menu==owner and not owner._closed and require("source.picayomi_registry"):getCurrent()==source
         end
         require("ui.login").forSource(source,active,function()
             if not require("source.capabilities").hasAccount(source) then return end
@@ -400,7 +400,7 @@ function Categories:showComicDetail(comic, navigation)
     -- (`screen_index = 1`), 于是用户报的"进详情再返回, 列表又从第一页开始"。
     -- 详情页 `covers_fullscreen = true`, 所以盖着的时候下层列表不会被画出来。
     -- 与 ui/home.lua / ui/history.lua 的做法一致 (那两页本来就是对的)。
-    local source = navigation and navigation.source or require("source.registry"):getCurrent()
+    local source = navigation and navigation.source or require("source.picayomi_registry"):getCurrent()
     self.detail_menu = ComicDetail:new{
         navigation = navigation,
         comic = comic,

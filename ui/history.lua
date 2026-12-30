@@ -42,7 +42,7 @@ end
 --
 -- 每次进历史页都重新取一次: 用户可能在设置里切过源, 而 History 实例是复用的。
 function History:currentSource()
-    local ok, SourceRegistry = pcall(require, "source.registry")
+    local ok, SourceRegistry = pcall(require, "source.picayomi_registry")
     if not ok or not SourceRegistry then return nil, nil end
     local source = SourceRegistry:getCurrent()
     return source, (source and source.identifier) or SourceRegistry:getCurrentId()
@@ -226,7 +226,7 @@ function History:showHistoryDetail(history, navigation, preview_comic)
     end
 
     -- 用列表构建时记下的源: 详情页必须与列表同源, 否则会拿这个源的 id 去问另一个源
-    local source = self.source or require("source.registry"):getCurrent()
+    local source = self.source or require("source.picayomi_registry"):getCurrent()
     local source_id = self.source_id or (source and source.identifier) or "picacg"
     local detail
     detail = ComicDetail:new{

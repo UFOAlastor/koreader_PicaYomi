@@ -50,8 +50,9 @@ function B.payload(root,id)
  B.compare(meta.version,meta.version)
  return path,meta.version
 end
-function B.installLoader()
- if package.loaded['picayomi.boot.loader']then return end
+function B.installLoader(replace)
+ local previous=package.loaded['picayomi.boot.loader']
+ if previous and not replace then return end
  local function loader(name)
   local ctx=package.loaded['picayomi.boot.context']
   if not ctx or ctx.runtime==ctx.root or type(name)~='string' or name:find('..',1,true)
@@ -62,7 +63,20 @@ function B.installLoader()
    local chunk,err=loadfile(path)
    return chunk or function()error(err,0)end
   end
-  if lfs.symlinkattributes(ctx.root..'/'..rel,'mode')=='file'then
+  local base=ctx.root..'/'..rel
+  if lfs.symlinkattributes(base,'mode')=='file'then
+   -- Older installations shipped this generic name. Ignore the stale file
+   -- while allowing a different plugin to resolve its own registry.
+   if rel=='source/registry.lua' then
+    for pattern in package.path:gmatch('[^;]+') do
+     local match=package.searchpath(name,pattern)
+     local resolved=match and util.realpath(match)
+     if resolved and resolved~=base then
+      local chunk,err=loadfile(match)
+      return chunk or function()error(err,0)end
+     end
+    end
+   end
    return function()error('模块不属于当前插件版本: '..name,0)end
   end
   return '\n\tno selected PicaYomi module'
@@ -70,6 +84,15 @@ function B.installLoader()
  -- KOReader resets package.path after plugin discovery. This scoped searcher
  -- keeps later imports on the selected immutable version without changing host
  -- modules or monkey-patching PluginLoader.
+ if previous then
+  for i,searcher in ipairs(package.loaders)do
+   if searcher==previous then
+    package.loaders[i]=loader
+    package.loaded['picayomi.boot.loader']=loader
+    return
+   end
+  end
+ end
  table.insert(package.loaders,2,loader)
  package.loaded['picayomi.boot.loader']=loader
 end
@@ -77,7 +100,13 @@ function B.select(root)
  root=assert(util.realpath(root),'插件路径不可用')
  local ctx=package.loaded['picayomi.boot.context']
  if ctx then
-  if root==ctx.runtime then return nil end
+  if root==ctx.runtime then
+   -- An update enters through the installed version's bootstrap first.
+   if root~=ctx.root and lfs.symlinkattributes(ctx.root..'/source/registry.lua','mode')=='file' then
+    B.installLoader(true)
+   end
+   return nil
+  end
   assert(root==ctx.root,'插件安装路径冲突');return ctx.runtime~=root and ctx.runtime or nil
  end
  local ok,s=pcall(B.state,root)

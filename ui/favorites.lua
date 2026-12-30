@@ -62,7 +62,7 @@ end
 
 --- 当前源名称 (提示文案用)
 function Favorites:getSourceName()
-    local ok, SourceRegistry = pcall(require, "source.registry")
+    local ok, SourceRegistry = pcall(require, "source.picayomi_registry")
     if ok and SourceRegistry then
         local s = SourceRegistry:getCurrent()
         if s and s.name then return s.name end
@@ -72,7 +72,7 @@ end
 
 --- 当前源 (每次进来都重新取: 用户可能中途换过源)
 function Favorites:currentSource()
-    local ok, SourceRegistry = pcall(require, "source.registry")
+    local ok, SourceRegistry = pcall(require, "source.picayomi_registry")
     if not ok or not SourceRegistry then return nil end
     local sok, s = pcall(function() return SourceRegistry:getCurrent() end)
     return sok and s or nil

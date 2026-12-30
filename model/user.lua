@@ -12,7 +12,7 @@ local UserModel = {}
 
 --- 当前源 (必要时初始化)
 local function currentSource()
-    local ok, SourceRegistry = pcall(require, "source.registry")
+    local ok, SourceRegistry = pcall(require, "source.picayomi_registry")
     if not ok or not SourceRegistry then
         return nil
     end

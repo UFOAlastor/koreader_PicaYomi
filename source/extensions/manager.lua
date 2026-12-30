@@ -115,6 +115,7 @@ function Manager:_save(state)
     return true
 end
 function Manager:seed()
+    if not next(self.bundles) then return end
     local state=copy(self.state); local changed=false
     state.archives=state.archives or {}
     for id,raw in pairs(self.bundles) do
@@ -160,9 +161,10 @@ end
 -- Only the official IDs with their unchanged publisher identity are migrated.
 function Manager:seedRepository()
     local config=self.default_repository
-    local state=copy(self.state)
-    state.default_subscriptions=state.default_subscriptions or {}
-    if not state.default_subscriptions[config.url] then
+    local state=self.state
+    if not (state.default_subscriptions and state.default_subscriptions[config.url]) then
+        state=copy(self.state)
+        state.default_subscriptions=state.default_subscriptions or {}
         if not state.repositories[config.url] then
             state.repositories[config.url]={url=config.url,name=config.name,sources={},auto_install=false,
                 public_key=config.public_key,publisher_id=config.publisher_id,catalog_format=3}
@@ -174,12 +176,14 @@ function Manager:seedRepository()
         for id,r in pairs(state.sources) do
             if config.publishers[id]==r.manifest.publisher_id
                 and ((r.bundled and r.origin=="bundled") or r.origin=="local") and not r.public_key then
-                r.publisher_id,r.public_key,r.origin=r.manifest.publisher_id,config.public_key,config.url
-                r.pinned=nil
+                if state==self.state then state=copy(self.state) end
+                local migrated=state.sources[id]
+                migrated.publisher_id,migrated.public_key,migrated.origin=r.manifest.publisher_id,config.public_key,config.url
+                migrated.pinned=nil
             end
         end
     end
-    if json.encode(state)~=json.encode(self.state) then self:_save(state) end
+    if state~=self.state then self:_save(state) end
 end
 
 function Manager:_package(id,hash)
@@ -395,12 +399,17 @@ function Manager:loadSources(registry)
             local function activate(target)
                 assert(not r.quarantine[target],"此版本已隔离，请显式重试")
                 local state=copy(self.state); state.sources[id].activating=target; self:_save(state)
-                local source=require("source.extensions.loader").activate(self:_context(id,target,r))
+                -- A module may already have opened this context before activation.
+                -- Recheck such packages on disk. A cold open just verified its bytes.
+                local cached=self.contexts[target]
+                local context=self:_context(id,target,r)
+                local manifest=cached and self:_package(id,target).manifest or copy(context.pkg.manifest)
+                local source=require("source.extensions.loader").activate(context)
                 state=copy(self.state); local s=state.sources[id]
                 if s.active and s.active~=target then s.last_good=s.active end
                 s.active,s.current,s.pending,s.activating=target,target,nil,nil
                 if s.failed==target then s.failed=nil end
-                s.manifest=self:_package(id,target).manifest
+                s.manifest=manifest
                 self:_save(state); return source
             end
             -- The persisted manifest describes current. A host rollback can exclude

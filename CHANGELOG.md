@@ -1,5 +1,19 @@
 # 更新记录
 
+## 1.6.16 — 2026-12-30
+
+### 中文
+
+- 修复与其他插件同时使用时，因加载顺序不同导致的启动或功能异常。
+- 减少启动时对源包的重复读取，以及更新后加载其他插件时的文件检查。
+- 旧版可直接更新，无需卸载。若工具菜单中已找不到 Picayomi，请退出 KOReader，备份后用新版覆盖原插件目录，再启动 KOReader。
+
+### English
+
+- Fixed startup and feature failures caused by plugin load order when using PicaYomi alongside other plugins.
+- Reduced repeated source package reads on startup and unnecessary file checks when loading other plugins after an update.
+- Update in place without uninstalling. If Picayomi is missing from Tools, exit KOReader, back up the plugin, extract the new version over the existing plugin folder, and restart KOReader.
+
 ## 1.6.15 — 2026-12-30
 
 ### 中文

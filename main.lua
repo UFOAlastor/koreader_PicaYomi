@@ -2,8 +2,8 @@
 do
     local root=assert(debug.getinfo(1,"S").source:match("^@(.*)/main.lua$"))
     local selected=assert(loadfile(root.."/plugin_boot.lua"))().select(root)
-    package.path=(selected or root).."/?.lua;"..package.path
     if selected then return dofile(selected.."/main.lua")end
+    setfenv(1,assert(package.loaded["picayomi.boot.context"].modules))
 end
 
 -- main.lua
@@ -14,48 +14,16 @@ local Device = require("device")
 local InfoMessage = require("ui.common.result_notice")
 local InputContainer = require("ui/widget/container/inputcontainer")
 local UIManager = require("ui/uimanager")
-local WidgetContainer = require("ui/widget/container/widgetcontainer")
 local logger = require("util.logger")
 local _ = require("gettext")
 local T = require("ffi/util").template
-local DataStorage = require("datastorage")
-local ffiutil = require("ffi/util")
-
--- ============================================================================
--- package.path 设置: 支持插件内相对路径 require
--- ============================================================================
-local BasePath = {}
-function BasePath:getBasePath()
-    if not self.base_path then
-        local str = debug.getinfo(2, "S").source:sub(2)
-        str = str:match("(.*/)") or ""
-        self.base_path = str
-    end
-    return self.base_path
-end
-
-function BasePath:getDataPath()
-    return DataStorage:getDataDir() .. "/picayomi"
-end
-
-function BasePath:getPluginDirectory()
-    local callerSource = debug.getinfo(1, "S").source
-    if callerSource:find("^@") then
-        local directory, _ = callerSource:gsub("^@(.*)/[^/]*", "%1")
-        return ffiutil.realpath(directory)
-    end
-    error("could not find the plugin's directory")
-end
-
-package.path = BasePath:getBasePath() .. "?.lua;" .. package.path
-
 logger.notice("Picayomi: loading plugin...")
 
 -- Always identify the selected runtime; reproducible release exports omit build_info.
 do
     local boot=assert(package.loaded["picayomi.boot.context"])
     logger.notice("Picayomi: version",boot.boot.version(boot.runtime),"debug",logger.enabled)
-    local ok, info = pcall(dofile, BasePath:getBasePath() .. "build_info.lua")
+    local ok, info = pcall(dofile, boot.runtime .. "/build_info.lua")
     if ok and type(info) == "table" then
         logger.notice("Picayomi: build", info.version, info.built_at, "debug", logger.enabled)
     end
@@ -112,7 +80,7 @@ end
 -- @param ids 菜单项 id (单个字符串, 或按期望顺序排列的数组)
 -- @param order_module 可选, 注入点 (给测试用假表; 见 ui/stream_reader.lua 的 opts.transport)
 --                     给了就只改它, 没给就改 TOOLS_ORDER_MODULES 里所有真实模块
-function promoteInToolsMenu(ids, order_module)
+local function promoteInToolsMenu(ids, order_module)
     if type(ids) == "string" then ids = { ids } end
     if type(ids) ~= "table" or #ids == 0 then return end
     if order_module ~= nil then

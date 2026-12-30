@@ -21,8 +21,7 @@ local AboutSettings = BaseSettingsModule:new{
 -- (模拟器里 package.path 的第一项就是本插件目录, 所以测试一直是绿的 —— 典型的
 --  "用替身测出来的通过": 依赖的形态和真机不一样。)
 --
--- 按本文件自己的路径去定位, 与 package.path 无关; 与 main.lua 的
--- BasePath:getPluginDirectory() 同一个办法。
+-- 按本文件自己的路径去定位，与 package.path 无关。
 local own_meta = nil
 local function load_own_meta()
     local src = debug.getinfo(1, "S").source

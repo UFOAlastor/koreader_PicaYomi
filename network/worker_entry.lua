@@ -1,7 +1,7 @@
 -- Standalone entry, launched by posix_spawn; never initializes a screen/UI.
 require("setupkoenv")
 local plugin = assert(arg[1])
-package.path = plugin .. "/?.lua;" .. package.path
+setfenv(1, dofile(plugin .. "/plugin_boot.lua").modules(plugin))
 local Fork = require("network.subprocess_fork")
 local Worker = require("network.background_worker")
 Worker.background = true

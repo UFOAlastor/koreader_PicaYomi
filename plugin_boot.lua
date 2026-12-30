@@ -50,40 +50,94 @@ function B.payload(root,id)
  B.compare(meta.version,meta.version)
  return path,meta.version
 end
-function B.installLoader(replace)
+-- KOReader uses slash paths under ui too. Reserve only our UI paths.
+-- test/packaged_boot.lua checks both spellings against every shipped file.
+local roots={api=true,lib=true,model=true,network=true,novel=true,source=true,ui=true,util=true}
+local ui_paths={}
+for path in ([[
+ categories comic_image download_select downloads favorites history home login
+ native_edge_back readest_sync reader reader_bridge search settings stream_reader
+ auto_next enhancement_prefetch reader_feedback aggregate_search
+]]):gmatch("%S+") do ui_paths["ui/"..path]=true end
+local function private(name)
+ if type(name)~="string" then return end
+ if name=="uuid" or name=="basexx" then return name end
+ local root,sep=name:match("^(%w+)([./])")
+ if not roots[root] then return end
+ if sep=="." then return name end
+ if root=="ui" and not (ui_paths[name] or name:match("^ui/common/") or name:match("^ui/settings/")) then return end
+ return (name:gsub("/","."))
+end
+B.private=private
+
+-- A single per-runtime environment keeps lazy imports, cached lookups and
+-- callbacks on the same version. No aliases are written to the host cache.
+function B.modules(root)
+ root=assert(util.realpath(root))
+ local existing=package.loaded['picayomi.modules']
+ if existing and existing.root==root then return existing end
+ local loading={}
+ local loaded=setmetatable({},{
+  __index=function(t,name)
+   local key=private(name)
+   if key then return rawget(t,key) end
+   return package.loaded[name]
+  end,
+  __newindex=function(t,name,value)
+   local key=private(name)
+   if key then rawset(t,key,value) else package.loaded[name]=value end
+  end,
+ })
+ local env=setmetatable({root=root,package=setmetatable({loaded=loaded},{__index=package})},{__index=_G})
+ function env.require(name)
+  local value=rawget(loaded,name)
+  if value then return value end
+  local key=private(name)
+  if not key then return require(name) end
+  if key~=name then return env.require(key) end
+  assert(not loading[name], '插件模块循环依赖: '..name)
+  assert(not name:find('..',1,true) and not name:find('[^%w_.%-]'),'插件模块名无效')
+  local path=root..'/'..name:gsub('%.','/')..'.lua'
+  local chunk=assert(loadfile(path))
+  setfenv(chunk,env)
+  loading[name]=true
+  local ok,result=pcall(chunk,name)
+  loading[name]=nil
+  if not ok then rawset(loaded,name,nil);error(result,0) end
+  if result==nil then result=true end
+  rawset(loaded,name,result)
+  return result
+ end
+ package.loaded['picayomi.modules']=env
+ return env
+end
+
+-- KOReader appends all plugin directories to the shared search path. For
+-- competing names, skip our own files (including an old installation under
+-- an update). Other plugins keep their normal priority and cache ownership.
+function B.installLoader()
  local previous=package.loaded['picayomi.boot.loader']
- if previous and not replace then return end
  local function loader(name)
   local ctx=package.loaded['picayomi.boot.context']
-  if not ctx or ctx.runtime==ctx.root or type(name)~='string' or name:find('..',1,true)
-      or name:find('[^%w_./%-]')then return '\n\tno selected PicaYomi module'end
-  local rel=name:gsub('%.','/')..'.lua'
-  local path=ctx.runtime..'/'..rel
-  if lfs.symlinkattributes(path,'mode')=='file'then
-   local chunk,err=loadfile(path)
-   return chunk or function()error(err,0)end
-  end
-  local base=ctx.root..'/'..rel
-  if lfs.symlinkattributes(base,'mode')=='file'then
-   -- Older installations shipped this generic name. Ignore the stale file
-   -- while allowing a different plugin to resolve its own registry.
-   if rel=='source/registry.lua' then
-    for pattern in package.path:gmatch('[^;]+') do
-     local match=package.searchpath(name,pattern)
-     local resolved=match and util.realpath(match)
-     if resolved and resolved~=base then
-      local chunk,err=loadfile(match)
-      return chunk or function()error(err,0)end
-     end
+  if not ctx or not private(name) then return end
+  local rel='/'..name:gsub('%.','/')..'.lua'
+  local skipped=false
+  for pattern in package.path:gmatch('[^;]+') do
+   local path=package.searchpath(name,pattern)
+   if path then
+    local resolved=util.realpath(path)
+    if resolved==ctx.root..rel or resolved==ctx.runtime..rel then
+     skipped=true
+    elseif not skipped then
+     return -- default loader will resolve the same file
+    else
+     local chunk,err=loadfile(path)
+     return chunk or function()error(err,0)end
     end
    end
-   return function()error('模块不属于当前插件版本: '..name,0)end
   end
-  return '\n\tno selected PicaYomi module'
+  if skipped then return function()error('模块仅供 PicaYomi 内部使用: '..name,0)end end
  end
- -- KOReader resets package.path after plugin discovery. This scoped searcher
- -- keeps later imports on the selected immutable version without changing host
- -- modules or monkey-patching PluginLoader.
  if previous then
   for i,searcher in ipairs(package.loaders)do
    if searcher==previous then
@@ -101,9 +155,10 @@ function B.select(root)
  local ctx=package.loaded['picayomi.boot.context']
  if ctx then
   if root==ctx.runtime then
-   -- An update enters through the installed version's bootstrap first.
-   if root~=ctx.root and lfs.symlinkattributes(ctx.root..'/source/registry.lua','mode')=='file' then
-    B.installLoader(true)
+   -- A pre-isolation base installs its old searcher before handing off.
+   if not ctx.modules then
+    ctx.modules=B.modules(root)
+    B.installLoader()
    end
    return nil
   end
@@ -141,7 +196,10 @@ function B.select(root)
  end
  local runtime=B.payload(root,s.active)
  ctx={root=root,runtime=runtime,id=s.active,boot=B};package.loaded['picayomi.boot.context']=ctx
- B.installLoader()
+ if runtime==root then
+  ctx.modules=B.modules(root)
+  B.installLoader()
+ end
  return runtime~=root and runtime or nil
 end
 function B.healthy()

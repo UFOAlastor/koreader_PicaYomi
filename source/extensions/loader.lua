@@ -10,7 +10,6 @@ function Loader.open(pkg, digest, settings, trusted_legacy)
         assert(not loading[name], "源模块循环依赖: "..name)
         local path=name:gsub("%.","/")..".lua"
         local code=assert(pkg.files[path], "源包缺少模块: "..name)
-        loading[name]=true
         local env=setmetatable({require=ext_require,ctx=ctx},{__index=_G}); env._G=env
         local chunk="@"..prefix..path
         local coverage_root=os.getenv("PICAYOMI_COV_ROOT")
@@ -20,6 +19,7 @@ function Loader.open(pkg, digest, settings, trusted_legacy)
             if f then local bytes=f:read("*a"); f:close(); if bytes==code then chunk="@"..original end end
         end
         local fn=assert(loadstring(code,chunk)); setfenv(fn,env)
+        loading[name]=true
         local ok,result=pcall(fn); loading[name]=nil; assert(ok,result)
         cache[name]=result==nil and true or result
         return cache[name]

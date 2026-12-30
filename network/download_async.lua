@@ -21,7 +21,7 @@
 
 local socket = require("socket")
 local logger = require("util.logger")
-local Parser = require("network/http_parse")
+local Parser = require("network.http_parse")
 local HttpClient = require("network.http_client")
 local Redact = require("util.log_redact")
 local Pool = require("network.http_conn")
